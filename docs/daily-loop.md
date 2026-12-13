@@ -1,0 +1,262 @@
+# 日常開發循環實戰手冊
+
+完成 [安裝與三方串接](installation.md) 後，本手冊帶你用一個實際任務走完一整個開發循環：從探索規劃、BDD 紅綠燈與 Worktree 隔離施工、獨立唯讀審計，到結案回流外圈知識庫與內圈本機記憶。
+
+---
+
+## 一輪循環的 6 個階段
+
+```mermaid
+flowchart LR
+    P1["階段 1：探索與單點萃取 (Explorer / Swarm)"]
+    P2["階段 2：獨立唯讀規劃 (Planner)"]
+    P3["階段 3：BDD 紅燈與隔離施工 (BDD + Worktree + Builder)"]
+    P4["階段 4：獨立唯讀審計與合併 (Auditor / Reviewer + L0 閘門)"]
+    P5["階段 5：外圈知識回寫 (rag-harness Sentinel → 核准 → index)"]
+    P6["階段 6：內圈記憶同步 (agent-context Hooks / reconcile)"]
+
+    P1 --> P2 --> P3 --> P4
+    P4 --> P5
+    P4 --> P6
+    P5 -. "下一輪更準確的正式約束" .-> P1
+    P6 -. "下一輪更完整的跨專案脈絡" .-> P1
+```
+
+---
+
+## 階段 1：探索與單點萃取（Explorer / Swarm）
+
+**目標**：在動手寫任何程式碼前，一次性把「專案正式裁示（`rag-harness`）」與「個人歷史脈絡（`agent-context`）」萃取到當次執行的 `constraints.md` 與 `context-map.md`，避免下游 Builder 與 Auditor 重複全庫檢索。
+
+### 1.1 同時查詢兩層唯讀知識
+
+Agent 可直接透過 MCP（`rag_query` + `search_context`／`get_context`）查詢，或由腳本呼叫對齊的唯讀 CLI：
+
+```bash
+# 查專案共享知識庫（預設僅回傳 active 項目與來源雜湊狀態）
+python3 ~/dev/rag-harness/setup/rag-lib/teamwork/tw_adapter.py explorer \
+  --db "$HOME/.local/share/rag-harness/rag.sqlite" \
+  --text "認證 權限 契約"
+
+# 查個人跨專案記憶、歷史 Plans/Specs 與 .remember/ 工作日誌
+~/dev/agent-context-mcp-server/.venv/bin/python -B -m agent_context.cli workflow explorer \
+  --text "認證 權限 契約" \
+  --cwd /path/to/your-project \
+  --config-dir "$HOME/dev/agent-context-mcp-server/config" \
+  --local-config "$HOME/.config/agent-context/sources.local.yaml"
+```
+
+### 1.2 建立 `constraints.md` 快取與 `context-map.md`
+
+使用 `workflow` 骨架工具生成 `constraints.md`：
+
+```bash
+bash ~/dev/workflow/teamwork-workflow/skill/scripts/scaffold-artifact.sh \
+  --type constraints \
+  --topic auth-refactor \
+  --output <run-dir>/constraints.md
+```
+
+每條萃取規則標記 `(paths: ...)` 與來源標記（`*` 代表全域生效）：
+
+```markdown
+# Constraints Cache: auth-refactor
+
+- [C-GLOBAL] (paths: `*`) 錯誤訊息禁止外洩本機絕對路徑 [source: starter-001]
+- [C-AUTH] (paths: `src/auth/*`, `tests/test_auth*.py`) Token 驗證失敗一律回傳 401 [ac:approved-memory/auth-policy.md]
+```
+
+> [!IMPORTANT]
+> 所有引用到的 `[ac:SRC_ID/REL_PATH]` 都必須同步登記在 `<run-dir>/context-map.md` 中；階段 4 的 L0 閘門會核對是否漏登（`AC_REF_UNREGISTERED`）。
+
+---
+
+## 階段 2：獨立唯讀規劃（Planner）
+
+**目標**：透過 `invoke-planner.sh` 交由獨立唯讀 Planner 審視 `request.md` 與 `context-map.md`，產出具備檔案邊界、介面契約與自動化驗收指令的 `milestones.md`。
+
+- `wf-dispatch.sh` 會自動依 `roles.conf`（或 `WORKFLOW_*` 環境變數）**先注入 RAG 唯讀指引、再注入 AC 唯讀指引**。
+- Planner 呼叫兩層的 `planner` 模式，將搜尋結果嚴格區分為可用約束 `constraints` 與被排除項目 `excluded`（過濾 `draft`、`superseded` 或驗證失敗的過時文件）：
+
+```bash
+# RAG 層：自動排除 draft / superseded / 雜湊不符項目
+python3 ~/dev/rag-harness/setup/rag-lib/teamwork/tw_adapter.py planner \
+  --db "$HOME/.local/share/rag-harness/rag.sqlite" \
+  --text "認證 權限"
+
+# 本機記憶層：自動篩選 approved + active 項目
+~/dev/agent-context-mcp-server/.venv/bin/python -B -m agent_context.cli workflow planner \
+  --text "認證 權限" \
+  --cwd /path/to/your-project \
+  --config-dir "$HOME/dev/agent-context-mcp-server/config" \
+  --local-config "$HOME/.config/agent-context/sources.local.yaml"
+```
+
+若任務橫跨多個陌生模組，可先透過 `invoke-swarm.sh` 並行派發多個唯讀探勘任務彙整 `research-synthesis.md`，再交給 `invoke-planner.sh --research` 裁定計畫。
+
+---
+
+## 階段 3：BDD 紅燈、Worktree 隔離與 Builder 實作
+
+**目標**：規格先行、分支隔離、開工前預檢引用文件沒有過期。
+
+### 3.1 切出單一里程碑最小上下文（按路徑過濾約束）
+
+```bash
+bash ~/dev/workflow/teamwork-workflow/skill/scripts/slice-milestone.sh \
+  --milestones <run-dir>/milestones.md \
+  --milestone M1 \
+  --constraints <run-dir>/constraints.md \
+  --output <run-dir>/slice-m1.md
+```
+
+`slice-milestone.sh` 只會保留 `*` 全域規則與命中 `M1` 允許修改檔案路徑的約束，不把無關文件塞進 Builder 上下文。
+
+### 3.2 Builder 開工前預檢引用文件
+
+實作前先核對本次計畫引用的 `doc_id` 與 `[ac:...]`，只要有任一文件不存在、已被取代或來源雜湊不符，立即回傳 **exit `1`** 阻斷開工：
+
+```bash
+# 預檢專案知識庫 doc_id
+python3 ~/dev/rag-harness/setup/rag-lib/teamwork/tw_adapter.py builder \
+  --db "$HOME/.local/share/rag-harness/rag.sqlite" \
+  --doc-id starter-001
+
+# 預檢本機記憶引用
+~/dev/agent-context-mcp-server/.venv/bin/python -B -m agent_context.cli workflow builder \
+  --doc approved-memory/auth-policy.md \
+  --cwd /path/to/your-project \
+  --config-dir "$HOME/dev/agent-context-mcp-server/config" \
+  --local-config "$HOME/.config/agent-context/sources.local.yaml"
+```
+
+### 3.3 BDD 紅燈與 Git Worktree 隔離施工
+
+1. **BDD 規格核准與紅燈證據**（`bdd-acceptance`）：先核對規格指紋並提交可重現紅燈測試；執行 `ac_trace.py` 時**務必設定 `PYTHONDONTWRITEBYTECODE=1`**，避免產生 `__pycache__` 破壞乾淨工作目錄檢查：
+   ```bash
+   PYTHONDONTWRITEBYTECODE=1 python3 ~/dev/workflow/bdd-acceptance/tools/ac_trace.py --red --phase M1
+   ```
+2. **獨立 Worktree 施工**（`git-branch-workflow`）：由主 session（Host）建立階段 worktree 與分支，交給 Builder 在該 worktree 實作直到紅燈轉綠燈並跑完自動化驗收；所有 git 合併與寫入維持由主 session 統一掌控。
+
+---
+
+## 階段 4：獨立唯讀審計、L0 閘門與合併（Auditor / Reviewer）
+
+**目標**：由獨立唯讀行程（絕不同對話自我審查）驗證程式碼、引用真實性與來源雜湊，取得 `Reviewed-SHA` 後合併。
+
+### 4.1 產出前置審查包（依實際 diff 過濾命中約束）
+
+```bash
+bash ~/dev/workflow/teamwork-workflow/skill/scripts/pre-audit.sh \
+  --workdir /path/to/worktree \
+  --milestones <run-dir>/milestones.md \
+  --milestone M1 \
+  --round 1 \
+  --constraints <run-dir>/constraints.md \
+  --output <run-dir>/review-pack.md
+```
+
+### 4.2 呼叫獨立 Auditor／Reviewer 並核對報告引用
+
+由 `invoke-auditor.sh`（里程碑／最終審計）或 `invoke-reviewer.sh`（分支審查）派發獨立唯讀審查，並針對審查報告執行雙層引用核對與 L0 閘門：
+
+```bash
+# 1. 核對報告內 RAG doc_id 引用與 SHA-256 雜湊
+python3 ~/dev/rag-harness/setup/rag-lib/teamwork/tw_adapter.py auditor \
+  --db "$HOME/.local/share/rag-harness/rag.sqlite" \
+  --report <run-dir>/audit-report.md
+
+# 2. 核對報告內 [ac:SRC_ID/REL_PATH] 引用狀態
+~/dev/agent-context-mcp-server/.venv/bin/python -B -m agent_context.cli workflow auditor \
+  --report <run-dir>/audit-report.md \
+  --cwd /path/to/your-project \
+  --config-dir "$HOME/dev/agent-context-mcp-server/config" \
+  --local-config "$HOME/.config/agent-context/sources.local.yaml"
+
+# 3. 執行確定性 L0 閘門（檢查 AC 登記、RAG 雜湊、禁止 draft 阻塞、禁止唯讀期寫回）
+python3 ~/dev/workflow/teamwork-workflow/skill/scripts/l0-audit-gates.py audit-preflight \
+  --workdir /path/to/worktree \
+  --context-map <run-dir>/context-map.md \
+  --report <run-dir>/audit-report.md
+
+# 4. 驗證 [阻塞] 區塊引用的 file:line 或命令證據真實存在
+python3 ~/dev/workflow/teamwork-workflow/skill/scripts/l0-audit-gates.py verify-refs \
+  --workdir /path/to/worktree \
+  --report <run-dir>/audit-report.md
+```
+
+### 4.3 驗證 Trailer 後合併回整合分支
+
+```bash
+bash ~/dev/workflow/git-branch-workflow/skill/scripts/verify-trailers.sh \
+  --msg-file <commit-msg-file> \
+  --phase M1 \
+  --refs <issue-or-spec-ref> \
+  --reviewed-sha <40-char-sha>
+```
+
+---
+
+## 階段 5：外圈回饋 — 專案正式知識閉環（`rag-harness`）
+
+當本輪任務產出了**值得整個專案長期遵守的新決策、介面規範或避坑守則**，透過草稿護欄回流至 `rag-harness`：
+
+```bash
+# 1. 先以 rag_draft.py 檢查草稿是否符合 W001-W008（必須為 status: draft、不得含簽核欄位、不得直接寫入 knowledge_roots）
+python3 ~/dev/rag-harness/setup/rag-lib/rag_draft.py check \
+  --profile starter \
+  --file .scratch/drafts/new-decision.md \
+  --staging-dir .scratch/drafts \
+  --corpus-root /path/to/my-knowledge-base
+
+# 2. 或透過 teamwork sentinel 介面檢核（合規 exit 0，違規 exit 1 並列出 W00x）
+python3 ~/dev/rag-harness/setup/rag-lib/teamwork/tw_adapter.py sentinel \
+  --profile starter \
+  --file .scratch/drafts/new-decision.md \
+  --staging-dir .scratch/drafts \
+  --corpus-root /path/to/my-knowledge-base
+
+# 3. 通過後原子寫入隔離暫存區
+python3 ~/dev/rag-harness/setup/rag-lib/rag_draft.py stage \
+  --profile starter \
+  --staging-dir .scratch/drafts \
+  --doc-id my-proj-012 \
+  --input .scratch/drafts/new-decision.md \
+  --corpus-root /path/to/my-knowledge-base
+```
+
+**人工核准與生效**：
+1. 審閱暫存區草稿，確認無誤後將 `status` 改為 `approved`（依專案 Profile 補上簽核欄位）並移入正式 `knowledge_roots`。
+2. 重建 SQLite FTS5 索引，讓下一輪的 Explorer／Planner／Builder／Auditor 立刻查得到且能驗證 SHA-256 雜湊：
+   ```bash
+   python3 ~/dev/rag-harness/setup/rag-lib/rag.py index \
+     --db "$HOME/.local/share/rag-harness/rag.sqlite" \
+     --corpus /path/to/my-project.profile.json:/path/to/my-knowledge-base
+   ```
+
+---
+
+## 階段 6：內圈回饋 — 個人本機記憶閉環（`agent-context-mcp-server`）
+
+本輪產出的以下檔案都屬於個人跨專案工作脈絡：
+- 專案內的 `docs/superpowers/plans/*.md`、`docs/superpowers/specs/*.md`
+- 專案內的 `.remember/` 工作日誌
+- `~/.config/agent-context/memories/{approved,review}/` 的個人沉澱筆記
+- Claude Code 自動記憶與 Codex rollout／raw memories
+
+**索引自動與手動更新方式**：
+- **Claude Code（有裝 `--with-hooks`）**：在 `PostToolUse`（寫檔／改檔命中監控路徑）與 `SessionStart`（開啟或續接對話）時自動喚醒背景 `worker` 執行增量索引與 `reconcile`，無需手動介入。
+- **AGY／Codex 或跨工具批次更新**：結案後執行一次 `reconcile`（或需要時全量 `rebuild`），並以 `doctor` 確認索引新鮮度：
+  ```bash
+  ~/dev/agent-context-mcp-server/.venv/bin/agent-context reconcile \
+    --config-dir "$HOME/dev/agent-context-mcp-server/config" \
+    --local-config "$HOME/.config/agent-context/sources.local.yaml"
+
+  ~/dev/agent-context-mcp-server/.venv/bin/agent-context doctor \
+    --config-dir "$HOME/dev/agent-context-mcp-server/config" \
+    --local-config "$HOME/.config/agent-context/sources.local.yaml"
+  ```
+
+至此，外圈團隊知識與內圈個人記憶全部完成更新——下一輪任務從階段 1 啟動時，整個體系就會帶著本輪累積的規範與脈絡繼續滾動。
+
+遇到異常或需要卸載？請參閱 [健康檢查、排錯與安全卸載](troubleshooting.md)。
