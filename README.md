@@ -1,6 +1,6 @@
 # ai-agent-loop
 
-整合三個開源專案建立離線可驗證開發循環，讓工程師與 AI Coding Agent 共享團隊知識、個人記憶與獨立審查工作流。
+整合四個開源專案建立離線可驗證開發循環，讓工程師與 AI Coding Agent 共享團隊知識、個人記憶、獨立審查工作流與本地輕量推論旁路評測。
 
 狀態：維護中
 
@@ -12,18 +12,20 @@
 - [x] 整合 BDD 紅燈規格追溯與 Git Worktree 隔離開發，在合併前執行 L0 確定性閘門檢查
 - [x] 支援開發結案後的雙層回饋閉環，將正式規範回流至團隊知識庫並將工作脈絡同步至本機索引
 - [x] 內建 Antigravity（AGY）、Claude Code 與 Codex 三種 Agent 適配，支援 3-Agent、2-Agent 與 1-Agent 配置並可透過 `agents.d/` 擴充
+- [x] 整合選用的本地輕量推論旁路評測，支援離線評測、ECE 校準／棄權門檻、`sandbox-exec` + `lsof` 零外聯沙盒、L0／L2 紅線守門（`assert_l1`）、`shadow_only: true` 旁路觀測、公開／私密本地掛載與 5 分鐘即時回滾
 
-三專案角色分工如下：
+四專案角色分工如下：
 
 | 專案 | 角色定位 | 核心職責 | 執行環境 |
 |---|---|---|---|
 | **[workflow](https://github.com/slam0504/workflow)** | 編排與護欄層 | 多 Agent 協作（`teamwork-workflow`）、Worktree 平行開發與獨立審查（`git-branch-workflow`）、BDD 規格驗收（`bdd-acceptance`）與唯讀調度（`wf-dispatch.sh`） | Bash 3.2+、Git 2、Python 3.9+ |
 | **[rag-harness](https://github.com/slam0504/rag-harness)** | 專案共享知識層（外圈） | 零依賴 SQLite FTS5 離線 RAG、來源 SHA-256 出處核對（`rag_verify`）、草稿回寫守門（`W001`–`W008`）與五角色轉接（`tw_adapter.py`） | Python 3.9+（純標準函式庫） |
 | **[agent-context-mcp-server](https://github.com/slam0504/agent-context-mcp-server)** | 本機記憶檢索層（內圈） | 本機可重建 FTS5 索引，整合個人記憶、Plans／Specs 與 `.remember/` 日誌，提供唯讀 MCP（`search_context`、`get_context`）與工作流查詢 CLI | Python 3.13+（獨立 `.venv`） |
+| **[kev-harness](https://github.com/slam0504/kev-harness)** | 本地輕量推論與 L1 旁路層（Sidecar） | 離線推論評測（`kev`／`laya`）、ECE 校準與棄權門檻、`sandbox-exec` + `lsof` 零外聯沙盒、L0／L2 紅線守門（`assert_l1`）、`shadow_only: true` 旁路觀測與公開／私密本地掛載 | macOS Apple Silicon arm64、Python 3.13（`uv` `.venv`）、Node.js 26 |
 
-串接後的「單次開發驗證主循環」與「內外雙層回饋閉環」架構如下：
+串接後的「單次開發驗證主循環」、「內外雙層回饋閉環」與「選用 L1 本地推論旁路」架構如下：
 
-![ai-agent-loop 單次開發驗證主循環與內外雙層回饋閉環架構圖](assets/architecture.png)
+![ai-agent-loop 四專案開發驗證循環、雙層回饋閉環與 kev-harness Shadow 旁路架構圖](assets/architecture.png)
 
 單次開發驗證主循環與雙閉環的運作流程分為四步：
 
@@ -31,6 +33,8 @@
 2. **做的時候受控（隔離＋驗收）**：`bdd-acceptance` 先釘住規格與紅燈 commit，`git-branch-workflow` 用獨立 worktree 施工，Builder 開工前預檢引用文件沒有過期或被竄改。
 3. **做完獨立把關（唯讀＋L0 閘門）**：`wf-dispatch.sh` 強制隔離獨立 Auditor／Reviewer，同時依序注入 RAG 與 AC 唯讀指引，由 `l0-audit-gates.py` 確認 `[ac:...]` 皆已登記、無 `SOURCE_HASH_MISMATCH`、無未授權寫回。
 4. **結案雙層回流（複利循環）**：外圈由 `sentinel` 檢查 `W001`–`W008` 並經人工核准後重建 `rag.py index`；內圈由 Claude Hooks 或 `agent-context reconcile` 更新本機 `index.db`。
+
+此外，選用的 `kev-harness` 旁路層會透過 `assert_l1` 鎖定 L0／L2 紅線（嚴禁下放高風險與深度推理節點），並在 `sandbox-exec` + `lsof` 零外聯沙盒下以唯讀方式對齊 `workflow` L1 節點（`WF-*`）與 `rag-harness` 契約；通過 ECE 校準與 GO／NO-GO 閘門後，僅以 `shadow_only: true` 旁路觀測 L1 節點、低信心自動棄權退回 L2，且隨時可透過 `KEVH_L1_ENABLED=0` 於 5 分鐘內即時回滾。
 
 ## 使用技術
 
@@ -40,7 +44,8 @@
 - **獨立虛擬環境**：Python 3.13+（含 `pip`、`venv`，供 `agent-context-mcp-server` 建立 `.venv`）
 - **本機資料庫與檢索**：SQLite 3（FTS5 全文檢索與 SHA-256 來源核對）
 - **協定介面**：MCP（JSON-RPC 2.0 stdio，提供 `ai-harness-rag` 與 `agent-context` 唯讀服務）
-- **架構視覺化**：Mermaid（繪製雙層知識閉環與開發循環流程圖）
+- **架構視覺化**：Mermaid（繪製雙層知識閉環、開發循環與旁路架構圖）
+- **本地輕量推論與沙盒（選用）**：`uv`（Python 3.13 虛擬環境）、Node.js 26 / `@receptron/laya`（ONNX Runtime）、`jaredpalmer/kev`（MLX），搭配 macOS `sandbox-exec` 與 `lsof` 零外聯沙盒
 
 ## 安裝與執行
 
@@ -49,23 +54,25 @@
 - macOS `/bin/bash` 3.2+ 或 Linux Bash 4+
 - Git 2.23+（需支援 `git switch` 與 `git worktree`）
 - Python 3.9+（純標準函式庫，供 `rag-harness` 與 `workflow` 腳本執行）
-- Python 3.13+（供 `agent-context-mcp-server` 建立獨立 `.venv`）
+- Python 3.13+（供 `agent-context-mcp-server` 與 `kev-harness` 建立獨立 `.venv`）
 - 支援 FTS5 模組的 SQLite 3（隨 Python 3.9+／3.13+ 內建）
 - 至少安裝 1 套支援的 AI Agent CLI（`agy`、`claude` 或 `codex`）
+- 選用 `kev-harness` 時：macOS（Apple Silicon arm64，供 MLX 推論與 `sandbox-exec` 網路隔離使用）、Node.js 26、`uv` 與 `npm`
 
 ### 安裝步驟
 
-假設將三個專案 clone 到同一個工作目錄（例如 `~/dev`），並以同時啟用 `agy,claude,codex` 為例；若只使用其中一或兩套 Agent，請調整 `--agents` 參數。請務必依序安裝兩個知識層，再安裝 `workflow`。
+假設將四個專案 clone 到同一個工作目錄（例如 `~/dev`），並以同時啟用 `agy,claude,codex` 為例；若只使用其中一或兩套 Agent，請調整 `--agents` 參數。請務必依序安裝兩個知識層，再安裝 `workflow`，最後視需求安裝選用的 `kev-harness`。
 
-#### 1. 取得三個開源專案
+#### 1. 取得四個開源專案
 
-建立共用工具目錄並 clone 三個儲存庫：
+建立共用工具目錄並 clone 四個儲存庫：
 
 ```bash
 mkdir -p ~/dev && cd ~/dev
 git clone https://github.com/slam0504/rag-harness.git
 git clone https://github.com/slam0504/agent-context-mcp-server.git
 git clone https://github.com/slam0504/workflow.git
+git clone https://github.com/slam0504/kev-harness.git
 ```
 
 #### 2. 安裝與初始化 `rag-harness`
@@ -110,7 +117,19 @@ cd ~/dev/workflow
   --backup
 ```
 
-#### 5. 驗證全部串接就緒
+#### 5. 安裝與初始化 `kev-harness`（選用，macOS Apple Silicon）
+
+若要啟用本地輕量推論評測與 L1 Shadow 旁路，請建立獨立的 Python 3.13 `.venv` 並安裝 `kev` 與 `laya` 本地快取（切勿執行 `pip install kev`，PyPI 上的 `kev` 為無關的舊版套件；首次建置需聯網下載套件與權重，之後推論與訓練全程離線）：
+
+```bash
+cd ~/dev/kev-harness
+uv venv --python python3.13 .venv
+uv sync --extra dev
+bash scripts/install_kev.sh
+bash scripts/install_laya.sh
+```
+
+#### 6. 驗證全部串接就緒
 
 依序檢查 `workflow` 設定與 `agent-context doctor`、`rag-harness` 索引入口以及各 Agent 的 MCP 註冊狀態：
 
@@ -118,6 +137,12 @@ cd ~/dev/workflow
 /bin/bash ~/dev/workflow/install.sh --status
 bash ~/dev/rag-harness/setup/install.sh --check
 /bin/bash ~/dev/agent-context-mcp-server/install.sh --status
+```
+
+若已安裝選用的 `kev-harness`，可再執行純公開模式一鍵驗收（不需要任何本機私密資料夾或私密基準檔）：
+
+```bash
+KEV_HARNESS_PRIVATE_DIR="" bash ~/dev/kev-harness/scripts/run_all.sh --public
 ```
 
 全部檢查通過後重啟 AI Agent CLI 或 IDE，即可在各 Agent 中載入 `ai-harness-rag`、`agent-context` 兩個唯讀 MCP Server 以及對應的工作流 Skills。
@@ -161,6 +186,10 @@ python3 ~/dev/rag-harness/setup/rag-lib/teamwork/tw_adapter.py explorer \
 | `WORKFLOW_LANG` | 否 | 覆寫 `workflow` CLI 顯示語系（`zh-TW` 或 `en`） | 依執行環境或使用者偏好指定 |
 | `WORKFLOW_DISABLE_MCP_ISOLATION` | 否 | 設為 `1` 時停用未啟用 RAG／AC 下的冷啟動 MCP 隔離 | 需保留外部 CLI 自訂 MCP 時手動設為 `1` |
 | `PYTHONDONTWRITEBYTECODE` | 條件必填 | 執行 `ac_trace.py` 時設為 `1`，避免產生 `__pycache__` 破壞乾淨工作目錄檢查 | 執行 `bdd-acceptance/tools/ac_trace.py` 前於指令環境設為 `1` |
+| `KEV_HARNESS_PRIVATE_DIR` | 否 | 指定 `kev-harness` 本機私密掛載目錄；設為空字串 `""` 時強制純公開模式；未設定時自動偵測 `.private/` | 依公開／私密模式需求設定 |
+| `KEVH_L1_ENABLED` | 否 | 設為 `0` 時全域一鍵關閉 `kev-harness` L1 Shadow 旁路，立即退回純 L2 流程 | 依維運回滾需求自行設定 |
+| `KEVH_NODE_<ID>_MODE` | 否 | 設為 `l2_only` 時將單一節點（如 `KEVH_NODE_WF_01_MODE`）即時退回純 L2 | 依 `config/nodes.json` 或 `nodes.local.json` 節點 ID 設定 |
+| `KEVH_ROOT_<ALIAS>` | 否 | 覆寫 `kev-harness` 的 `config/roots.json` 專案別名路徑（如 `KEVH_ROOT_AI_AGENT_LOOP`） | 依本機目錄規劃自行設定 |
 
 ## 資料夾結構
 
