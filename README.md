@@ -23,40 +23,7 @@
 
 串接後的「單次開發驗證主循環」與「內外雙層回饋閉環」架構如下：
 
-```mermaid
-flowchart TB
-    subgraph KB["專案共享知識層 (rag-harness)"]
-        R_IDX["SQLite FTS5 正式索引：approved 裁示 + SHA-256 雜湊"]
-        R_DRAFT["草稿暫存 + Sentinel 守門 (rag_draft.py / W001-W008)"]
-    end
-
-    subgraph MEM["個人本機記憶層 (agent-context-mcp-server)"]
-        AC_IDX["本機可重建索引 (index.db)：記憶 / Plans / Specs / .remember"]
-        AC_SYNC["Hooks 自動增量同步 / reconcile"]
-    end
-
-    subgraph WF["多 Agent 開發工作流 (workflow)"]
-        EXP["1. Explorer / Swarm：單點萃取 constraints.md 與 context-map.md"]
-        PLN["2. Planner (獨立唯讀)：篩選有效約束產出 milestones.md"]
-        BLD["3. Builder + BDD + Worktree：紅燈驗收 → 預檢引用 → 隔離實作"]
-        AUD["4. Auditor / Reviewer (獨立唯讀)：L0 閘門與雜湊核對 → Reviewed-SHA"]
-    end
-
-    R_IDX -- "唯讀: rag_query / tw_adapter" --> EXP
-    AC_IDX -- "唯讀: search_context / workflow CLI" --> EXP
-    EXP --> PLN
-    R_IDX -- "唯讀約束篩選" --> PLN
-    AC_IDX -- "唯讀脈絡補充" --> PLN
-    PLN --> BLD
-    BLD --> AUD
-    R_IDX -- "rag_verify 核對雜湊" --> AUD
-    AC_IDX -- "比對 context-map 登記" --> AUD
-
-    AUD -- "新決策寫成 status: draft" --> R_DRAFT
-    R_DRAFT -- "人工核准後 rag.py index" --> R_IDX
-    AUD -- "產出 Plans / Specs / .remember/" --> AC_SYNC
-    AC_SYNC -- "背景 worker 更新索引" --> AC_IDX
-```
+![ai-agent-loop 單次開發驗證主循環與內外雙層回饋閉環架構圖](assets/architecture.png)
 
 單次開發驗證主循環與雙閉環的運作流程分為四步：
 
@@ -199,6 +166,8 @@ python3 ~/dev/rag-harness/setup/rag-lib/teamwork/tw_adapter.py explorer \
 
 ```text
 ai-agent-loop/
+├── assets/
+│   └── architecture.png
 ├── docs/
 │   ├── architecture.md
 │   ├── daily-loop.md
