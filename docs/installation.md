@@ -262,7 +262,7 @@ bash ~/dev/kev-harness/install.sh --status
 | — | `WORKFLOW_CONFIG` / `WORKFLOW_HOME` | 覆寫 `roles.conf` 路徑或 home 基準 |
 | — | `WORKFLOW_LANG` | 覆寫 CLI 顯示語系（`zh-TW` 或 `en`） |
 | — | `WORKFLOW_DISABLE_MCP_ISOLATION` | 設為 `1` 時停用未啟用 RAG/AC 下的冷啟動 MCP 隔離 |
-| — | `WORKFLOW_AC_DOCTOR_TIMEOUT` | `workflow/install.sh --status` 呼叫 `agent-context doctor` 的逾時秒數（預設 `5`） |
+| — | `WORKFLOW_AC_DOCTOR_TIMEOUT` | `workflow/install.sh --status` 呼叫 `agent-context doctor` 的逾時秒數（預設 `20`） |
 | — | `PYTHONDONTWRITEBYTECODE` | 執行 `bdd-acceptance/tools/ac_trace.py` 時必填設為 `1`，避免 `__pycache__` 破壞乾淨工作目錄檢查 |
 
 ---
