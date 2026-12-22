@@ -63,6 +63,19 @@
 
 假設將四個專案 clone 到同一個工作目錄（例如 `~/dev`），並以同時啟用 `agy,claude,codex` 為例；若只使用其中一或兩套 Agent，請調整 `--agents` 參數。請務必依序安裝兩個知識層，再安裝 `workflow`，最後視需求安裝選用的 `kev-harness`。
 
+#### 統一互動式與非互動式串接模式
+
+四個專案的安裝腳本（`rag-harness/setup/install.sh`、`agent-context-mcp-server/install.sh`、`workflow/install.sh`、`kev-harness/install.sh`）皆遵循統一的跨工具串接契約：
+
+- **互動模式（TTY）**：安裝時固定提問「`是否串接其他工具（是／否）`」，**預設為「否（獨立運作）」**（直接按 `Enter` 亦視為「否」）：
+  - 選「**是**」：依優先序（明確旗標 ＞ `roles.conf` ＞ 既有 MCP 設定 ＞ 候選路徑探測，如 `rag.sqlite`、`sources.local.yaml`）自動偵測本機既有設定檔作為預設值，並允許手動覆寫；重跑安裝具冪等性（目標檔 SHA-256 不變）且不產生 MCP 衝突。
+  - 選「**否**」：以**獨立運作**模式完成安裝，不寫入任何跨工具串接欄位或跨工具 MCP 設定。
+- **非互動／CI 模式旗標**：
+  - `--non-interactive`：絕不阻塞等待輸入，預設嚴格採「獨立運作」模式；僅在同時明確傳入 `--link` 或既有串接旗標時才執行串接。
+  - `--link`：明確啟用跨工具串接，並依優先序自動補齊偵測到的本機預設值。
+  - `--no-link`：明確強制「獨立運作」模式並清除／不寫入跨工具串接欄位（與 `--link` 及其他串接旗標互斥）。
+  - **既有旗標完全相容**：持續支援 `--with-rag`、`--rag-db`、`--ac-root`、`--ac-python`、`--ac-config-dir`、`--ac-local-config`（`--ac-*`）；傳入任一串接旗標即視為啟用串接。
+
 #### 1. 取得四個開源專案
 
 建立共用工具目錄並 clone 四個儲存庫：
@@ -77,22 +90,22 @@ git clone https://github.com/slam0504/kev-harness.git
 
 #### 2. 安裝與初始化 `rag-harness`
 
-先以內建 starter 範例建立 SQLite FTS5 索引（預設寫入 `~/.local/share/rag-harness/rag.sqlite`），再建立通用 Router Skill symlink 並驗證入口完整性：
+先以內建 starter 範例建立 SQLite FTS5 索引（預設寫入 `~/.local/share/rag-harness/rag.sqlite`），再透過 `rag-harness/setup/install.sh` 建立通用 Router Skill symlink 並驗證入口完整性（互動執行會提問 `是否串接其他工具（是／否）`；非互動串接請加上 `--link --non-interactive`，獨立運作則可加 `--no-link`）：
 
 ```bash
 cd ~/dev/rag-harness
 bash setup/install.sh --init --example
-bash setup/install.sh --install
+bash setup/install.sh --install --link --non-interactive
 bash setup/install.sh --check
 ```
 
 #### 3. 安裝與初始化 `agent-context-mcp-server`
 
-建立獨立的 Python 3.13+ `.venv`、產生 `~/.config/agent-context/sources.local.yaml`、執行初次索引重建並註冊 MCP（使用 Claude Code 時建議保留 `--with-hooks` 以啟用背景增量同步），完成後檢查各 Agent 的 MCP 註冊狀態：
+透過 `agent-context-mcp-server/install.sh` 建立獨立的 Python 3.13+ `.venv`、產生 `~/.config/agent-context/sources.local.yaml`、執行初次索引重建並註冊 MCP（使用 Claude Code 時建議保留 `--with-hooks` 以啟用背景增量同步）。互動模式可依提示決定是否串接，非互動／CI 環境欲啟用串接請加 `--link`（未加 `--link` 的 `--non-interactive` 預設為獨立運作，也可明確傳入 `--no-link`）：
 
 ```bash
 cd ~/dev/agent-context-mcp-server
-/bin/bash install.sh --non-interactive \
+/bin/bash install.sh --non-interactive --link \
   --agents agy,claude,codex \
   --python "$(command -v python3.13)" \
   --scan-root "$HOME/dev" \
@@ -102,11 +115,11 @@ cd ~/dev/agent-context-mcp-server
 
 #### 4. 安裝 `workflow` 並完成三方串接
 
-呼叫 `workflow/install.sh` 串接 `agent-context` 時，務必帶上與步驟 3 一致的 `--ac-config-dir` 與 `--ac-local-config`（預設 `$HOME/.config/agent-context/sources.local.yaml`），否則兩邊產生的 MCP `args` 不一致，預檢會回報衝突並以 exit `4` 中止：
+執行 `workflow/install.sh` 時，若於互動模式選「是」或於非互動模式傳入 `--link`，會自動依序偵測既有 `roles.conf`、MCP 設定、`rag.sqlite` 與 `sources.local.yaml` 填入預設值；若傳入 `--no-link`（或未帶串接旗標的 `--non-interactive`）則以獨立運作模式安裝。需手動指定或覆寫路徑時，可搭配 `--with-rag`、`--rag-db` 與一致的 `--ac-*` 旗標（特別是 `--ac-config-dir` 與 `--ac-local-config`，避免兩邊產生的 MCP `args` 不一致而觸發 exit `4` 衝突）：
 
 ```bash
 cd ~/dev/workflow
-/bin/bash install.sh --non-interactive \
+/bin/bash install.sh --non-interactive --link \
   --agents agy,claude,codex \
   --with-rag "$HOME/dev/rag-harness" \
   --rag-db "$HOME/.local/share/rag-harness/rag.sqlite" \
@@ -119,14 +132,21 @@ cd ~/dev/workflow
 
 #### 5. 安裝與初始化 `kev-harness`（選用，macOS Apple Silicon）
 
-若要啟用本地輕量推論評測與 L1 Shadow 旁路，請建立獨立的 Python 3.13 `.venv` 並安裝 `kev` 與 `laya` 本地快取（切勿執行 `pip install kev`，PyPI 上的 `kev` 為無關的舊版套件；首次建置需聯網下載套件與權重，之後推論與訓練全程離線）：
+若要啟用本地輕量推論評測與 L1 Shadow 旁路，請先在 `~/dev/kev-harness` 根目錄以 `uv` 建立 Python 3.13 `.venv` 並同步相依（根目錄 `.venv` 供 `run_all.sh` 的 `pytest` 使用；切勿執行 `pip install kev`，PyPI 上的 `kev` 為無關的舊版套件），再執行頂層 `bash ~/dev/kev-harness/install.sh` 負責串接設定與呼叫 `install_kev.sh`／`install_laya.sh`（首次建置需聯網下載套件與權重，之後推論與訓練全程離線）：
+
+- 互動模式會提問 `是否串接其他工具（是／否）`（預設「否（獨立運作）」）；選「是」時自動偵測並寫入 `config/roots.local.json`。
+- 常用旗標：`--link`（啟用跨工具串接）、`--no-link`（強制獨立運作）、`--non-interactive`（非互動預設獨立）、`--status`（唯讀檢查安裝與 `roots.local.json` 狀態）、`--skip-deps`（跳過相依權重安裝，僅更新串接設定）。
 
 ```bash
 cd ~/dev/kev-harness
 uv venv --python python3.13 .venv
 uv sync --extra dev
-bash scripts/install_kev.sh
-bash scripts/install_laya.sh
+
+# 非互動並啟用跨工具串接（獨立運作請改用 --no-link）
+bash ~/dev/kev-harness/install.sh --non-interactive --link
+
+# 僅檢查或更新串接狀態而不重裝套件
+bash ~/dev/kev-harness/install.sh --status
 ```
 
 #### 6. 驗證全部串接就緒
@@ -139,9 +159,10 @@ bash ~/dev/rag-harness/setup/install.sh --check
 /bin/bash ~/dev/agent-context-mcp-server/install.sh --status
 ```
 
-若已安裝選用的 `kev-harness`，可再執行純公開模式一鍵驗收（不需要任何本機私密資料夾或私密基準檔）：
+若已安裝選用的 `kev-harness`，可再執行 `kev-harness/install.sh --status` 與純公開模式一鍵驗收（不需要任何本機私密資料夾或私密基準檔）：
 
 ```bash
+bash ~/dev/kev-harness/install.sh --status
 KEV_HARNESS_PRIVATE_DIR="" bash ~/dev/kev-harness/scripts/run_all.sh --public
 ```
 
