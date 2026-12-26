@@ -193,7 +193,11 @@ flowchart LR
 
 1. **固定組裝順序**：`State Builder` 建構推演與評測上下文時，嚴格沿用 `wf-dispatch.sh` 順序——**先 RAG**（`rag-harness` 深層規範）、**後 AC**（`agent-context-mcp-server` 表層記憶）。
 2. **唯讀快照、禁止寫回**：上下文注入與 `State Builder` 查詢皆以**唯讀**快照執行，**禁止寫回**任何 RAG 知識庫、SQLite 索引或本機記憶檔案。
-3. **`.private/`（`KEV_HARNESS_PRIVATE_DIR`）fail-closed 邊界**：實機推演軌跡與私密基準檔僅存於本機 `.private/`（由 `KEV_HARNESS_PRIVATE_DIR` 指定）；未設定或路徑不可用時採 **fail-closed** 行為退回純公開模式，嚴禁將本機路徑或私密資料寫入公開追蹤檔案。
+3. **`.private/`（`KEV_HARNESS_PRIVATE_DIR`）三態與 fail-closed 邊界**：
+   - **未設定**：預設尋找儲存庫內未追蹤之 `.private/`（**並非**強制純公開模式；若 `.private/` 存在且合法即會使用）。
+   - **設為空字串 `""` 或純空白**：強制進入純公開模式，忽略本機 `.private/`，且任何需要私密輸出的寫入命令一律 **fail-closed** 拒絕落盤。
+   - **指定路徑但目錄不可用**（如目錄不存在、非目錄、符號連結或越界路徑）：一律 **fail-closed** 明確報錯並中止私密寫入，嚴禁降級寫入公開追蹤檔案或 `public_sample`。
+   - **命令區分**：**純公開評測命令**（例如以 `KEV_HARNESS_PRIVATE_DIR=""` 執行 `kev-harness` 的 `scripts/run_all.sh --public` 公開驗收）會主動忽略 `.private/` 僅用公開樣本；**需要私密輸出的命令**（如軌跡落盤、蒸餾匯出、校準報告）若處於強制公開模式或私密目錄不可用，皆會 **fail-closed** 拒絕寫入，確保不污染公開追蹤檔案。
 4. **秒級回滾**：任一 L1 旁路異常時，設定 `KEVH_L1_ENABLED=0` 即可於秒級內全域關閉 L1 旁路，立即退回純 L2 流程。
 
 下一步：前往 [完整安裝與多 Agent 配置指南](installation.md) 完成基礎環境建置。

@@ -67,6 +67,20 @@ ARCH_04_KEYWORDS=(
   "KEV_HARNESS_PRIVATE_DIR"
   "fail-closed"
   "KEVH_L1_ENABLED=0"
+  "未設定"
+  "預設尋找儲存庫內未追蹤之"
+  "並非"
+  '設為空字串 `""` 或純空白'
+  "強制進入純公開模式"
+  "忽略本機"
+  "指定路徑但目錄不可用"
+  "嚴禁降級寫入公開追蹤檔案或"
+  "public_sample"
+  "純公開評測命令"
+  "需要私密輸出的命令"
+  "軌跡落盤"
+  "蒸餾匯出"
+  "校準報告"
 )
 
 README_05_KEYWORDS=(
@@ -84,7 +98,15 @@ README_05_KEYWORDS=(
   "KEV_HARNESS_PRIVATE_DIR"
   "KEVH_L1_ENABLED"
   "MCTS_SYSTEM2_API_KEY"
-  "python -m mcts_engine"
+  "python -m mcts_engine run --goal"
+  "--system2-url"
+  "python -m mcts_engine export --trajectories"
+  "--task-map"
+  "python -m mcts_engine calibrate --observations"
+  "--labels"
+  "mcts-dual-system"
+  "完整參數請見"
+  "五專案如何互補與防漂移"
   "不提供互動式"
 )
 
@@ -127,6 +149,27 @@ assert_not_matches() {
   fi
 }
 
+assert_section_contains() {
+  local file_path="$1"
+  local heading="$2"
+  local pattern="$3"
+  local label="$4"
+  local section_body
+
+  section_body="$(awk -v h="$heading" '
+    $0 == h { in_sec=1; next }
+    in_sec && /^##+ / { exit }
+    in_sec { print }
+  ' "$file_path")"
+
+  if printf '%s\n' "$section_body" | grep -Fq -- "$pattern"; then
+    printf '[PASS] %s (%s)\n' "$label" "$(basename "$file_path")"
+  else
+    printf '[FAIL] missing "%s" in section "%s" of %s (%s)\n' "$pattern" "$heading" "$file_path" "$label" >&2
+    FAIL_COUNT=$((FAIL_COUNT + 1))
+  fi
+}
+
 check_file_exists() {
   local file_path="$1"
   if [ ! -f "$file_path" ]; then
@@ -162,8 +205,14 @@ if check_file_exists "$ARCH_DOC"; then
 
   # @bdd-scenario: ARCH-04
   for kw in "${ARCH_04_KEYWORDS[@]}"; do
-    assert_contains "$ARCH_DOC" "$kw" "ARCH-04 keyword: ${kw}"
+    assert_section_contains "$ARCH_DOC" '### `State Builder` 雙層記憶唯讀契約' "$kw" "ARCH-04 section keyword: ${kw}"
   done
+
+  # ARCH-04 negative assertions: ensure unset KEV_HARNESS_PRIVATE_DIR is never documented as forced public mode
+  assert_not_contains "$ARCH_DOC" "未設定或路徑不可用時採 **fail-closed** 行為退回純公開模式" "ARCH-04 no conflated unset/unavailable fallback"
+  assert_not_contains "$ARCH_DOC" "未設定即退回純公開模式" "ARCH-04 no unset-to-public wording"
+  assert_not_matches "$ARCH_DOC" '未設定(即|時)?(採[^。\n]*)?退回(純)?公開模式' "ARCH-04 no unset fallback to public mode regex"
+  assert_not_matches "$ARCH_DOC" '未設定(即|時)?(強制)?進入(純)?公開模式' "ARCH-04 no unset forced public mode regex"
 fi
 
 if check_file_exists "$README_FILE"; then
@@ -171,6 +220,7 @@ if check_file_exists "$README_FILE"; then
   for kw in "${README_05_KEYWORDS[@]}"; do
     assert_contains "$README_FILE" "$kw" "ARCH-05 keyword: ${kw}"
   done
+  assert_not_contains "$README_FILE" "三者如何互補與防漂移" "ARCH-05 updated five-project table description"
 fi
 
 # @bdd-scenario: ARCH-06

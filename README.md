@@ -171,13 +171,17 @@ KEV_HARNESS_PRIVATE_DIR="" bash ~/dev/kev-harness/scripts/run_all.sh --public
 
 #### 7. `mcts-dual-system` CLI 摘要（選用，L2 推演與睡眠蒸餾）
 
-> **注意**：`mcts-dual-system` 目前**不提供互動式 `install.sh`**，也不納入上方四套安裝腳本串接清單；需要執行 L2 多步推演或離線蒸餾時，請直接以其 Python CLI 啟動（細節見 [docs/architecture.md](docs/architecture.md)）：
+> **注意**：`mcts-dual-system` 目前**不提供互動式 `install.sh`**，也不納入上方四套安裝腳本串接清單；需要執行 L2 多步推演或離線蒸餾時，請直接以其 Python CLI 啟動（細節見 [docs/architecture.md](docs/architecture.md)，完整參數請見 `mcts-dual-system` README）：
 
 ```bash
-# 執行 System 2 MCTS 沙盤推演 / 匯出 .private/ 蒸餾資料 / 校準門檻
-python -m mcts_engine run
-python -m mcts_engine export
-python -m mcts_engine calibrate
+# 執行 System 2 MCTS 沙盤推演（必填 --goal、--system2-url）
+python -m mcts_engine run --goal "<目標描述>" --system2-url http://127.0.0.1:8000
+
+# 匯出 .private/ 蒸餾資料（必填 --trajectories、--task-map）
+python -m mcts_engine export --trajectories .private/trajectory-tree-main.json --task-map .private/task-map.json
+
+# 校準門檻並產出報告（必填 --observations、--labels）
+python -m mcts_engine calibrate --observations .private/observations.jsonl --labels .private/labels.json
 ```
 
 ## 使用方式
@@ -186,7 +190,7 @@ python -m mcts_engine calibrate
 
 | 文件 | 內容重點 | 適合何時閱讀 |
 |---|---|---|
-| **[架構與循環體系詳解](docs/architecture.md)** | 雙層知識邊界、五角色串接契約、`wf-dispatch.sh` 注入順序與 L0 閘門、內外雙閉環設計 | 想完整理解三者如何互補與防漂移 |
+| **[架構與循環體系詳解](docs/architecture.md)** | 雙層知識邊界、五角色串接契約、`wf-dispatch.sh` 注入順序與 L0 閘門、內外雙閉環設計 | 想完整理解五專案如何互補與防漂移 |
 | **[完整安裝與多 Agent 配置指南](docs/installation.md)** | 3/2/1-Agent 角色分工表、自訂知識庫 Profile、MCP 冪等避坑、`roles.conf` 與環境變數總表 | 初次安裝、換機器或客製路徑／Profile |
 | **[日常開發循環實戰手冊](docs/daily-loop.md)** | 依階段實作一個完整任務：Explorer → Planner → BDD／Worktree／Builder → Auditor／Reviewer → 知識與記憶雙回流 | 裝好之後，準備實際跑第一輪開發循環 |
 | **[健康檢查、排錯與安全卸載](docs/troubleshooting.md)** | 統一退出碼對照（`0/1/2/3/4/5/64`）、常見錯誤與解法、安全卸載 3 步驟與殘留清理 | 遇到報錯、環境異常或需要移除整套工具 |
