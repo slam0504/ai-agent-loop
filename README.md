@@ -6,13 +6,13 @@
 
 ## 功能
 
-- [x] 串接五專案類人腦認知分工（`workflow`、`rag-harness`、`agent-context-mcp-server`、`kev-harness`、`mcts-dual-system`），形成可離線驗證的開發循環
+- [x] 串接五專案類人腦認知分工（`workflow`、`rag-harness`、`agent-context-mcp-server` 已上線；`kev-harness`、`mcts-dual-system` 目前屬整合中／Shadow 階段），形成可離線驗證的開發循環
 - [x] 提供 Explorer、Planner、Builder、Auditor／Reviewer 與 Sentinel 五角色對齊的唯讀知識檢索契約
 - [x] 強制透過獨立唯讀行程或獨立子任務執行規劃與審計，防止同對話自我審查
 - [x] 整合 BDD 紅燈規格追溯與 Git Worktree 隔離開發，在合併前執行 L0 確定性閘門檢查
 - [x] 支援開發結案後的雙層回饋閉環，將正式規範回流至團隊知識庫並將工作脈絡同步至本機索引
 - [x] 內建 Antigravity（AGY）、Claude Code 與 Codex 三種 Agent 適配，支援 3-Agent、2-Agent 與 1-Agent 配置並可透過 `agents.d/` 擴充
-- [x] 整合選用的本地輕量推論旁路評測與雙系統蒸餾：支援離線評測、ECE 校準／棄權門檻、`sandbox-exec` + `lsof` 零外聯沙盒、L0／L1／L2 紅線守門（`assert_l1`）、`shadow_only: true` 旁路觀測、公開／私密本地掛載、秒級回滾，以及外層 MCTS 多步推演與睡眠蒸餾閉環
+- [ ] 整合選用的本地輕量推論旁路評測與雙系統蒸餾（`kev-harness`、`mcts-dual-system` 目前屬整合中／Shadow 階段）：支援離線評測、ECE 校準／棄權門檻、`sandbox-exec` + `lsof` 零外聯沙盒、L0／L1／L2 紅線守門（`assert_l1`）、`shadow_only: true` 旁路觀測、公開／私密本地掛載、秒級回滾，以及外層 MCTS 多步推演與睡眠蒸餾閉環
 
 五專案角色分工與人腦認知對照如下（As-Is／To-Be 實況與紅線細節見 [docs/architecture.md](docs/architecture.md)）：
 

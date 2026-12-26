@@ -7,8 +7,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd -P)"
 
-ARCH_DOC="${REPO_ROOT}/docs/architecture.md"
-README_FILE="${REPO_ROOT}/README.md"
+ARCH_DOC="${ARCH_DOC_OVERRIDE:-${REPO_ROOT}/docs/architecture.md}"
+README_FILE="${README_FILE_OVERRIDE:-${REPO_ROOT}/README.md}"
 
 FAIL_COUNT=0
 
@@ -149,6 +149,17 @@ assert_not_matches() {
   fi
 }
 
+extract_section() {
+  local file_path="$1"
+  local heading="$2"
+
+  awk -v h="$heading" '
+    $0 == h { in_sec=1; next }
+    in_sec && /^##+ / { exit }
+    in_sec { print }
+  ' "$file_path"
+}
+
 assert_section_contains() {
   local file_path="$1"
   local heading="$2"
@@ -156,11 +167,7 @@ assert_section_contains() {
   local label="$4"
   local section_body
 
-  section_body="$(awk -v h="$heading" '
-    $0 == h { in_sec=1; next }
-    in_sec && /^##+ / { exit }
-    in_sec { print }
-  ' "$file_path")"
+  section_body="$(extract_section "$file_path" "$heading")"
 
   if printf '%s\n' "$section_body" | grep -Fq -- "$pattern"; then
     printf '[PASS] %s (%s)\n' "$label" "$(basename "$file_path")"
@@ -168,6 +175,87 @@ assert_section_contains() {
     printf '[FAIL] missing "%s" in section "%s" of %s (%s)\n' "$pattern" "$heading" "$file_path" "$label" >&2
     FAIL_COUNT=$((FAIL_COUNT + 1))
   fi
+}
+
+assert_section_not_contains() {
+  local file_path="$1"
+  local heading="$2"
+  local pattern="$3"
+  local label="$4"
+  local section_body
+
+  section_body="$(extract_section "$file_path" "$heading")"
+  if [ -z "$section_body" ]; then
+    printf '[FAIL] section "%s" not found or empty in %s (%s)\n' "$heading" "$file_path" "$label" >&2
+    FAIL_COUNT=$((FAIL_COUNT + 1))
+    return
+  fi
+
+  if printf '%s\n' "$section_body" | grep -Fq -- "$pattern"; then
+    printf '[FAIL] forbidden literal "%s" found in section "%s" of %s (%s)\n' "$pattern" "$heading" "$file_path" "$label" >&2
+    FAIL_COUNT=$((FAIL_COUNT + 1))
+  else
+    printf '[PASS] %s (%s)\n' "$label" "$(basename "$file_path")"
+  fi
+}
+
+assert_status_table_row() {
+  local file_path="$1"
+  local project="$2"
+  local expected_terms="$3"
+  local forbidden_terms="$4"
+  local label="$5"
+  local section_body
+  local matched_rows
+  local row_count
+  local status_col
+  local term
+
+  section_body="$(extract_section "$file_path" '### As-Is vs To-Be 實況狀態表')"
+  if [ -z "$section_body" ]; then
+    printf '[FAIL] section "### As-Is vs To-Be 實況狀態表" not found or empty in %s (%s)\n' "$file_path" "$label" >&2
+    FAIL_COUNT=$((FAIL_COUNT + 1))
+    return
+  fi
+
+  matched_rows="$(printf '%s\n' "$section_body" | awk -F'|' -v p="\`${project}\`" '
+    NF >= 4 {
+      c = $2
+      gsub(/^[[:space:]]+|[[:space:]]+$/, "", c)
+      if (c == p) print $0
+    }
+  ')"
+  if [ -z "$matched_rows" ]; then
+    printf '[FAIL] missing table row for "%s" in section "### As-Is vs To-Be 實況狀態表" (%s)\n' "$project" "$label" >&2
+    FAIL_COUNT=$((FAIL_COUNT + 1))
+    return
+  fi
+
+  row_count="$(printf '%s\n' "$matched_rows" | wc -l | tr -d ' ')"
+  if [ "$row_count" -ne 1 ]; then
+    printf '[FAIL] expected 1 row for "%s", got %s (%s)\n' "$project" "$row_count" "$label" >&2
+    FAIL_COUNT=$((FAIL_COUNT + 1))
+    return
+  fi
+
+  status_col="$(printf '%s\n' "$matched_rows" | awk -F'|' '{ print $3 }')"
+  for term in $expected_terms; do
+    if ! printf '%s\n' "$status_col" | grep -Fq -- "$term"; then
+      printf '[FAIL] row "%s" status column missing expected "%s" (%s)\n' "$project" "$term" "$label" >&2
+      FAIL_COUNT=$((FAIL_COUNT + 1))
+      return
+    fi
+  done
+
+  for term in $forbidden_terms; do
+    if printf '%s\n' "$matched_rows" | grep -Fq -- "$term"; then
+      printf '[FAIL] row "%s" contains forbidden "%s" (%s)\n' "$project" "$term" "$label" >&2
+      FAIL_COUNT=$((FAIL_COUNT + 1))
+      return
+    fi
+  done
+
+  printf '[PASS] %s (%s)\n' "$label" "$(basename "$file_path")"
 }
 
 check_file_exists() {
@@ -190,6 +278,11 @@ if check_file_exists "$ARCH_DOC"; then
   for kw in "${ARCH_02_KEYWORDS[@]}"; do
     assert_contains "$ARCH_DOC" "$kw" "ARCH-02 keyword: ${kw}"
   done
+  assert_status_table_row "$ARCH_DOC" "workflow" "As-Is" "To-Be" "ARCH-02 row status: workflow (As-Is)"
+  assert_status_table_row "$ARCH_DOC" "agent-context-mcp-server" "As-Is" "To-Be" "ARCH-02 row status: agent-context-mcp-server (As-Is)"
+  assert_status_table_row "$ARCH_DOC" "rag-harness" "As-Is" "To-Be" "ARCH-02 row status: rag-harness (As-Is)"
+  assert_status_table_row "$ARCH_DOC" "kev-harness" "To-Be Shadow" "As-Is" "ARCH-02 row status: kev-harness (To-Be/Shadow)"
+  assert_status_table_row "$ARCH_DOC" "mcts-dual-system" "To-Be Shadow" "As-Is" "ARCH-02 row status: mcts-dual-system (To-Be/Shadow)"
   mermaid_count="$(grep -Fc -- '```mermaid' "$ARCH_DOC" || true)"
   if [ "$mermaid_count" -ge 4 ]; then
     printf '[PASS] ARCH-02 mermaid diagram count >= 4 (actual: %s) (%s)\n' "$mermaid_count" "$(basename "$ARCH_DOC")"
@@ -202,6 +295,13 @@ if check_file_exists "$ARCH_DOC"; then
   for kw in "${ARCH_03_KEYWORDS[@]}"; do
     assert_contains "$ARCH_DOC" "$kw" "ARCH-03 keyword: ${kw}"
   done
+  assert_section_contains "$ARCH_DOC" '### L0／L1／L2 紅線分層契約' 'L0 確定性閘門永不下放 MCTS 或 System 1' "ARCH-03 L0 never delegated"
+  assert_section_not_contains "$ARCH_DOC" '### L0／L1／L2 紅線分層契約' '允許下放' "ARCH-03 forbid allow delegation"
+  assert_section_contains "$ARCH_DOC" '### L0／L1／L2 紅線分層契約' '由外層 MCTS 承接' "ARCH-03 L2 outer MCTS"
+  assert_section_contains "$ARCH_DOC" '### L0／L1／L2 紅線分層契約' '僅內層 System 1 子呼叫受 `assert_l1()`／`KevhRedlineGuard` 管制' "ARCH-03 L2 inner System 1 guard scope"
+  assert_section_not_contains "$ARCH_DOC" '### L0／L1／L2 紅線分層契約' '外層 MCTS 搜尋亦受' "ARCH-03 forbid outer MCTS guarded"
+  assert_section_contains "$ARCH_DOC" '### L0／L1／L2 紅線分層契約' '`Choice` → `Noul` → `Score`' "ARCH-03 evaluation order Choice -> Noul -> Score"
+  assert_section_not_contains "$ARCH_DOC" '### L0／L1／L2 紅線分層契約' '`Score` → `Noul` → `Choice`' "ARCH-03 forbid reversed evaluation order"
 
   # @bdd-scenario: ARCH-04
   for kw in "${ARCH_04_KEYWORDS[@]}"; do
