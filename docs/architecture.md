@@ -1,16 +1,52 @@
 # 架構與循環體系詳解
 
-這套體系的核心設計是**「互補雙層知識 × 統一唯讀調度 × 內外雙層閉環」**：三個 repo 各自維持嚴格邊界，不重複造輪子，也不讓單一工具承擔過多寫入權限。
+這套體系的核心設計是**「類人腦五專案認知分工 × 互補雙層知識 × 統一唯讀調度 × 紅線分層與睡眠蒸餾閉環」**：五個 repo 各自維持嚴格邊界，不重複造輪子，也不讓單一工具承擔過多寫入權限。
 
 ---
 
-## 1. 三層架構分工與嚴格邊界
+## 1. 五專案認知分工、實況狀態與嚴格邊界
 
-| 層級 | Repo | 負責範圍 | 主要唯讀介面 | 不負責範圍／安全邊界 |
+| 層級／專案 | 人腦認知分工對照 | 負責範圍 | 主要唯讀／執行介面 | 不負責範圍／安全邊界 |
 |---|---|---|---|---|
-| **編排與護欄層** | [`workflow`](https://github.com/slam0504/workflow) | 多 Agent 協作（`teamwork-workflow`）、Worktree 分支管理與審查（`git-branch-workflow`）、BDD 規格驗收（`bdd-acceptance`）、本機角色設定（`roles.conf`）與唯讀調度器（`lib/wf-dispatch.sh`） | `invoke-swarm.sh`、`invoke-planner.sh`、`invoke-auditor.sh`、`invoke-reviewer.sh` | 不實作索引或檢索引擎；只負責唯讀上下文注入、隔離執行與 L0 閘門 |
-| **專案共享知識層（外圈）** | [`rag-harness`](https://github.com/slam0504/rag-harness) | 團隊／專案共享知識庫、正式裁示（`approved`）、整檔 SHA-256 來源出處核對、草稿暫存與回寫護欄（`W001`–`W008`） | MCP：`rag_query`、`rag_verify`；CLI：`setup/rag-lib/teamwork/tw_adapter.py <role>` | 不負責個人跨專案記憶與 `.remember/` 動態日誌；`sentinel` 僅於隔離暫存區檢查草稿，絕不直接寫入正式知識庫 |
-| **個人本機記憶層（內圈）** | [`agent-context-mcp-server`](https://github.com/slam0504/agent-context-mcp-server) | 本機個人／跨專案記憶（`approved_memory`、`review_memory`、Claude auto-memory、Codex rollout／raw memories）、Superpowers Plans／Specs 與 `.remember/` 工作日誌 | MCP：`search_context`、`get_context`；CLI：`agent-context workflow <role>` | 不負責團隊共享裁示簽核與出處雜湊驗證；`agent-context workflow sentinel` 固定回傳 exit `64`（禁止經工作流寫回） |
+| **[`workflow`](https://github.com/slam0504/workflow)** | 邏輯與執行控制／規則護欄 | 多 Agent 協作（`teamwork-workflow`）、Worktree 分支管理與審查（`git-branch-workflow`）、BDD 規格驗收（`bdd-acceptance`）、本機角色設定（`roles.conf`）與唯讀調度器（`lib/wf-dispatch.sh`） | `invoke-swarm.sh`、`invoke-planner.sh`、`invoke-auditor.sh`、`invoke-reviewer.sh` | 不實作索引或檢索引擎；只負責唯讀上下文注入、隔離執行與 L0 確定性閘門 |
+| **[`agent-context-mcp-server`](https://github.com/slam0504/agent-context-mcp-server)** | 表層工作與情節記憶／海馬迴（內圈） | 本機個人／跨專案記憶（`approved_memory`、`review_memory`、Claude auto-memory、Codex rollout／raw memories）、Superpowers Plans／Specs 與 `.remember/` 工作日誌 | MCP：`search_context`、`get_context`；CLI：`agent-context workflow <role>` | 不負責團隊共享裁示簽核與出處雜湊驗證；`agent-context workflow sentinel` 固定回傳 exit `64`（禁止經工作流寫回） |
+| **[`rag-harness`](https://github.com/slam0504/rag-harness)** | 深層語意長期記憶／大腦皮質（外圈） | 團隊／專案共享知識庫、正式裁示（`approved`）、整檔 SHA-256 來源出處核對、草稿暫存與回寫護欄（`W001`–`W008`） | MCP：`rag_query`、`rag_verify`；CLI：`setup/rag-lib/teamwork/tw_adapter.py <role>` | 不負責個人跨專案記憶與 `.remember/` 動態日誌；`sentinel` 僅於隔離暫存區檢查草稿，絕不直接寫入正式知識庫 |
+| **[`kev-harness`](https://github.com/slam0504/kev-harness)** | 快思考直覺反射／System 1（L1 旁路） | 本地輕量推論評測（`kev`／`laya`）、L1 節點（`WF-01/03/08/12/15`）直覺旁路、`Choice` → `Noul` → `Score` 評估、`ECE <= 0.05` 校準與 `sandbox-exec` + `lsof` 零外聯沙盒 | `scripts/run_all.sh --public`、`assert_l1()`、`KevhRedlineGuard` | 嚴禁承接 L0 確定性閘門；僅於 `shadow_only: true` 觀測，低信心自動棄權退回 L2，可由 `KEVH_L1_ENABLED=0` 秒級回滾 |
+| **[`mcts-dual-system`](https://github.com/slam0504/mcts-dual-system)** | 多步沙盤推演與睡眠蒸餾／前額葉 System 2 × System 1（L2 外層） | 承接 L2 複雜規劃（如 `WF-09`）的多步 MCTS 推演，收集 `.private/` 軌跡後執行 `Expert Iteration`／`DPO` 訓練並輸出 `LoRA` 權重回流 System 1 | `python -m mcts_engine {run\|export\|calibrate}`（支援 `MCTS_SYSTEM2_API_KEY`） | 不取代 L0 確定性閘門；只作為外層推演與離線睡眠蒸餾引擎，內層 System 1 子呼叫受 `assert_l1()`／`KevhRedlineGuard` 管制 |
+
+### As-Is vs To-Be 實況狀態表
+
+| 專案 | 實況階段 | 目前狀態說明 | 回滾／邊界機制 |
+|---|---|---|---|
+| `workflow` | **As-Is（已上線）** | 核心編排、Worktree 隔離、`wf-dispatch.sh` 與 L0 閘門正式運行 | L0 確定性閘門永不下放 |
+| `agent-context-mcp-server` | **As-Is（已上線）** | 本機跨專案記憶 FTS5 索引、MCP 與唯讀 `workflow` CLI 正式運行 | SQLite `mode=ro`、`query_only=ON`，`sentinel` exit `64` |
+| `rag-harness` | **As-Is（已上線）** | 團隊共享知識庫、SHA-256 核對與 `W001`–`W008` 守門正式運行 | `rag_draft.py stage` 隔離暫存，需人工審核 `approved` |
+| `kev-harness` | **To-Be（整合中／Shadow）** | 採 `shadow_only: true` 旁路觀測 L1 節點並驗證 `ECE <= 0.05` | `KEVH_L1_ENABLED=0` 秒級回滾；`.private/` fail-closed |
+| `mcts-dual-system` | **To-Be（整合中／Shadow）** | 承接 L2 複雜規劃（如 `WF-09`）並建立睡眠蒸餾至 `LoRA` 閉環 | 僅內層 System 1 子呼叫受 `assert_l1()` 管制；L0 永不下放 |
+
+### 五專案人腦架構與資料流圖
+
+```mermaid
+flowchart TB
+    SB["State Builder (唯讀快照：先 RAG，後 AC，禁止寫回)"]
+    RAG["rag-harness (大腦皮質：深層語意長期記憶 / As-Is)"]
+    AC["agent-context-mcp-server (海馬迴：表層工作與情節記憶 / As-Is)"]
+    WF["workflow (邏輯與執行控制 / 規則護欄 / As-Is)"]
+    L0["L0 確定性閘門 (永不下放 MCTS 或 System 1)"]
+    L1["kev-harness System 1 (快思考直覺 / L1 Shadow)"]
+    L2["mcts-dual-system 前額葉 System 2 (L2 外層 MCTS：如 WF-09)"]
+    PRIV[".private/ 軌跡 (KEV_HARNESS_PRIVATE_DIR fail-closed)"]
+
+    RAG -->|"1. 先讀深層規範"| SB
+    AC -->|"2. 後讀表層記憶"| SB
+    SB -->|"唯讀注入"| WF
+    WF -->|"紅線硬閘門"| L0
+    WF -->|"L1 節點 (WF-01/03/08/12/15) / assert_l1()"| L1
+    WF -->|"L2 複雜規劃 (WF-09)"| L2
+    L2 -->|"內層 System 1 子呼叫 (KevhRedlineGuard)"| L1
+    L1 -.->|"Choice -> Noul -> Score (shadow_only: true)"| PRIV
+    L2 -.->|"推演軌跡留存"| PRIV
+```
 
 ### 為什麼必須把知識分成「外圈 RAG」與「內圈本機記憶」？
 
@@ -88,7 +124,7 @@ sequenceDiagram
 
 ---
 
-## 5. 內外雙層回饋閉環（讓系統越用越強）
+## 5. 內外雙層回饋閉環與睡眠蒸餾閉環（讓系統越用越強）
 
 每一次功能開發或除錯結案時，成果會分流回到兩層知識庫，成為下一輪任務的輸入：
 
@@ -122,4 +158,42 @@ flowchart LR
 - **外圈是「嚴格把關的慢知識」**：需要經過 `W001`–`W008` 守門與人工核准，確保進入團隊共享索引的每一條決策都可信、可追蹤、防竄改。
 - **內圈是「低摩擦的快記憶」**：日常寫檔與切換對話時由 Claude Hooks 自動排程背景索引（其他 Agent 則可定時或手動執行 `agent-context reconcile`），不中斷開發節奏，卻能在下次跨專案開工時立刻查回上下文。
 
-下一步：前往 [完整安裝與多 Agent 配置指南](installation.md) 完成三方環境建置。
+### 睡眠蒸餾閉環（慢思考推演回流快直覺）
+
+在知識與記憶閉環之外，`mcts-dual-system` 與 `kev-harness` 構成第三條離線學習迴圈：白天由前額葉 System 2（MCTS）承接高難度決策並記錄推演軌跡至 `.private/`，夜間透過離線蒸餾將優質決策路徑內化為 System 1 的 `LoRA` 直覺權重（與上述外圈規範、內圈記憶共同形成三軌複利循環）：
+
+```mermaid
+flowchart LR
+    S2["前額葉 System 2 (mcts-dual-system 多步沙盤推演)"]
+    TR["私密推演軌跡 .private/ (KEV_HARNESS_PRIVATE_DIR)"]
+    EX["離線蒸餾：Expert Iteration / DPO"]
+    LORA["LoRA 適配權重產出與校準 (ECE <= 0.05)"]
+    S1["快思考直覺 System 1 (kev-harness Shadow 旁路)"]
+
+    S2 -->|"記錄成功與對比分支"| TR
+    TR -->|"篩選高品質偏好資料"| EX
+    EX -->|"權重更新"| LORA
+    LORA -->|"離線回流部署"| S1
+    S1 -.->|"低信心棄權 / WF-09 複雜問題升級"| S2
+```
+
+---
+
+## 6. L0／L1／L2 紅線分層契約與 `State Builder` 唯讀契約
+
+### L0／L1／L2 紅線分層契約
+
+| 層級 | 對應節點與任務範圍 | 負責系統 | 紅線管制與評估契約 |
+|---|---|---|---|
+| **L0（確定性閘門）** | `l0-audit-gates.py`、`l0-state-gate.py`、`ac_trace.py`、`verify-trailers.sh` 等規則檢查 | `workflow` | **L0 確定性閘門永不下放 MCTS 或 System 1**，一律以確定性腳本與非 0 退出碼阻斷 |
+| **L1（快思考直覺旁路）** | 輕量分類與單步判斷節點（`WF-01/03/08/12/15`，即 `WF-01`、`WF-03`、`WF-08`、`WF-12`、`WF-15`） | `kev-harness`（System 1） | 直接受 `assert_l1()` 與 `KevhRedlineGuard` 管制；於零外聯沙盒依 `Choice` → `Noul` → `Score` 順序評測，需達 `ECE <= 0.05` 且僅以 `shadow_only: true` 旁路觀測 |
+| **L2（複雜規劃／深度推理）** | 多步長程規劃與高風險決策節點（如 `WF-09`） | `mcts-dual-system`（外層 System 2 MCTS） | 由外層 MCTS 承接；**僅內層 System 1 子呼叫受 `assert_l1()`／`KevhRedlineGuard` 管制**，外層搜尋不取代 L0 閘門 |
+
+### `State Builder` 雙層記憶唯讀契約
+
+1. **固定組裝順序**：`State Builder` 建構推演與評測上下文時，嚴格沿用 `wf-dispatch.sh` 順序——**先 RAG**（`rag-harness` 深層規範）、**後 AC**（`agent-context-mcp-server` 表層記憶）。
+2. **唯讀快照、禁止寫回**：上下文注入與 `State Builder` 查詢皆以**唯讀**快照執行，**禁止寫回**任何 RAG 知識庫、SQLite 索引或本機記憶檔案。
+3. **`.private/`（`KEV_HARNESS_PRIVATE_DIR`）fail-closed 邊界**：實機推演軌跡與私密基準檔僅存於本機 `.private/`（由 `KEV_HARNESS_PRIVATE_DIR` 指定）；未設定或路徑不可用時採 **fail-closed** 行為退回純公開模式，嚴禁將本機路徑或私密資料寫入公開追蹤檔案。
+4. **秒級回滾**：任一 L1 旁路異常時，設定 `KEVH_L1_ENABLED=0` 即可於秒級內全域關閉 L1 旁路，立即退回純 L2 流程。
+
+下一步：前往 [完整安裝與多 Agent 配置指南](installation.md) 完成基礎環境建置。
