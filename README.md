@@ -1,27 +1,28 @@
 # ai-agent-loop
 
-整合四個開源專案建立離線可驗證開發循環，讓工程師與 AI Coding Agent 共享團隊知識、個人記憶、獨立審查工作流與本地輕量推論旁路評測。
+整合五個開源專案建立類人腦認知分工與離線可驗證開發循環，讓工程師與 AI Coding Agent 共享團隊長期知識、個人工作記憶、獨立審查工作流、本地快直覺旁路評測與前額葉多步推演／睡眠蒸餾閉環（完整設計見 [架構與循環體系詳解](docs/architecture.md)）。
 
 狀態：維護中
 
 ## 功能
 
-- [x] 串接團隊共享知識庫、本機跨專案記憶與多 Agent 工作流，形成可離線驗證的開發循環
+- [x] 串接五專案類人腦認知分工（`workflow`、`rag-harness`、`agent-context-mcp-server` 已上線；`kev-harness`、`mcts-dual-system` 目前屬整合中／Shadow 階段），形成可離線驗證的開發循環
 - [x] 提供 Explorer、Planner、Builder、Auditor／Reviewer 與 Sentinel 五角色對齊的唯讀知識檢索契約
 - [x] 強制透過獨立唯讀行程或獨立子任務執行規劃與審計，防止同對話自我審查
 - [x] 整合 BDD 紅燈規格追溯與 Git Worktree 隔離開發，在合併前執行 L0 確定性閘門檢查
 - [x] 支援開發結案後的雙層回饋閉環，將正式規範回流至團隊知識庫並將工作脈絡同步至本機索引
 - [x] 內建 Antigravity（AGY）、Claude Code 與 Codex 三種 Agent 適配，支援 3-Agent、2-Agent 與 1-Agent 配置並可透過 `agents.d/` 擴充
-- [x] 整合選用的本地輕量推論旁路評測，支援離線評測、ECE 校準／棄權門檻、`sandbox-exec` + `lsof` 零外聯沙盒、L0／L2 紅線守門（`assert_l1`）、`shadow_only: true` 旁路觀測、公開／私密本地掛載與 5 分鐘即時回滾
+- [ ] 整合選用的本地輕量推論旁路評測與雙系統蒸餾（`kev-harness`、`mcts-dual-system` 目前屬整合中／Shadow 階段）：支援離線評測、ECE 校準／棄權門檻、`sandbox-exec` + `lsof` 零外聯沙盒、L0／L1／L2 紅線守門（`assert_l1`）、`shadow_only: true` 旁路觀測、公開／私密本地掛載、秒級回滾，以及外層 MCTS 多步推演與睡眠蒸餾閉環
 
-四專案角色分工如下：
+五專案角色分工與人腦認知對照如下（As-Is／To-Be 實況與紅線細節見 [docs/architecture.md](docs/architecture.md)）：
 
-| 專案 | 角色定位 | 核心職責 | 執行環境 |
+| 專案 | 角色定位／人腦認知對照 | 核心職責 | 執行環境 |
 |---|---|---|---|
-| **[workflow](https://github.com/slam0504/workflow)** | 編排與護欄層 | 多 Agent 協作（`teamwork-workflow`）、Worktree 平行開發與獨立審查（`git-branch-workflow`）、BDD 規格驗收（`bdd-acceptance`）與唯讀調度（`wf-dispatch.sh`） | Bash 3.2+、Git 2、Python 3.9+ |
-| **[rag-harness](https://github.com/slam0504/rag-harness)** | 專案共享知識層（外圈） | 零依賴 SQLite FTS5 離線 RAG、來源 SHA-256 出處核對（`rag_verify`）、草稿回寫守門（`W001`–`W008`）與五角色轉接（`tw_adapter.py`） | Python 3.9+（純標準函式庫） |
-| **[agent-context-mcp-server](https://github.com/slam0504/agent-context-mcp-server)** | 本機記憶檢索層（內圈） | 本機可重建 FTS5 索引，整合個人記憶、Plans／Specs 與 `.remember/` 日誌，提供唯讀 MCP（`search_context`、`get_context`）與工作流查詢 CLI | Python 3.13+（獨立 `.venv`） |
-| **[kev-harness](https://github.com/slam0504/kev-harness)** | 本地輕量推論與 L1 旁路層（Sidecar） | 離線推論評測（`kev`／`laya`）、ECE 校準與棄權門檻、`sandbox-exec` + `lsof` 零外聯沙盒、L0／L2 紅線守門（`assert_l1`）、`shadow_only: true` 旁路觀測與公開／私密本地掛載 | macOS Apple Silicon arm64、Python 3.13（`uv` `.venv`）、Node.js 26 |
+| **[workflow](https://github.com/slam0504/workflow)** | 編排與護欄層（邏輯與執行控制／規則護欄） | 多 Agent 協作（`teamwork-workflow`）、Worktree 平行開發與獨立審查（`git-branch-workflow`）、BDD 規格驗收（`bdd-acceptance`）與唯讀調度（`wf-dispatch.sh`） | Bash 3.2+、Git 2、Python 3.9+ |
+| **[rag-harness](https://github.com/slam0504/rag-harness)** | 專案共享知識層（深層語意長期記憶／大腦皮質） | 零依賴 SQLite FTS5 離線 RAG、來源 SHA-256 出處核對（`rag_verify`）、草稿回寫守門（`W001`–`W008`）與五角色轉接（`tw_adapter.py`） | Python 3.9+（純標準函式庫） |
+| **[agent-context-mcp-server](https://github.com/slam0504/agent-context-mcp-server)** | 本機記憶檢索層（表層工作與情節記憶／海馬迴） | 本機可重建 FTS5 索引，整合個人記憶、Plans／Specs 與 `.remember/` 日誌，提供唯讀 MCP（`search_context`、`get_context`）與工作流查詢 CLI | Python 3.13+（獨立 `.venv`） |
+| **[kev-harness](https://github.com/slam0504/kev-harness)** | 本地輕量推論與 L1 旁路層（快思考直覺反射／System 1） | 離線推論評測（`kev`／`laya`）、ECE 校準與棄權門檻、`sandbox-exec` + `lsof` 零外聯沙盒、L0／L2 紅線守門（`assert_l1`）、`shadow_only: true` 旁路觀測與公開／私密本地掛載 | macOS Apple Silicon arm64、Python 3.13（`uv` `.venv`）、Node.js 26 |
+| **[mcts-dual-system](https://github.com/slam0504/mcts-dual-system)** | 多步沙盤推演與睡眠蒸餾層（前額葉 System 2 × System 1） | 承接 L2 複雜規劃（如 `WF-09`）的外層 MCTS 推演，匯出 `.private/` 軌跡執行 `Expert Iteration`／`DPO` 蒸餾並以 `LoRA` 回流快直覺 | Python 3.11+（獨立執行環境，無互動式 `install.sh`） |
 
 串接後的「單次開發驗證主循環」、「內外雙層回饋閉環」與「選用 L1 本地推論旁路」架構如下：
 
@@ -34,7 +35,7 @@
 3. **做完獨立把關（唯讀＋L0 閘門）**：`wf-dispatch.sh` 強制隔離獨立 Auditor／Reviewer，同時依序注入 RAG 與 AC 唯讀指引，由 `l0-audit-gates.py` 確認 `[ac:...]` 皆已登記、無 `SOURCE_HASH_MISMATCH`、無未授權寫回。
 4. **結案雙層回流（複利循環）**：外圈由 `sentinel` 檢查 `W001`–`W008` 並經人工核准後重建 `rag.py index`；內圈由 Claude Hooks 或 `agent-context reconcile` 更新本機 `index.db`。
 
-此外，選用的 `kev-harness` 旁路層會透過 `assert_l1` 鎖定 L0／L2 紅線（嚴禁下放高風險與深度推理節點），並在 `sandbox-exec` + `lsof` 零外聯沙盒下以唯讀方式對齊 `workflow` L1 節點（`WF-*`）與 `rag-harness` 契約；通過 ECE 校準與 GO／NO-GO 閘門後，僅以 `shadow_only: true` 旁路觀測 L1 節點、低信心自動棄權退回 L2，且隨時可透過 `KEVH_L1_ENABLED=0` 於 5 分鐘內即時回滾。
+此外，選用的 `kev-harness` 旁路層會透過 `assert_l1` 鎖定 L0／L2 紅線（嚴禁下放高風險與深度推理節點），並在 `sandbox-exec` + `lsof` 零外聯沙盒下以唯讀方式對齊 `workflow` L1 節點（`WF-*`）與 `rag-harness` 契約；通過 ECE 校準與 GO／NO-GO 閘門後，僅以 `shadow_only: true` 旁路觀測 L1 節點、低信心自動棄權退回 L2，且隨時可透過 `KEVH_L1_ENABLED=0` 於 5 分鐘內即時回滾。當遇到 L2 複雜規劃（如 `WF-09`）時，則交由 `mcts-dual-system`（前額葉 System 2）執行外層 MCTS 多步推演，再透過離線睡眠蒸餾反哺 System 1。
 
 ## 使用技術
 
@@ -168,13 +169,28 @@ KEV_HARNESS_PRIVATE_DIR="" bash ~/dev/kev-harness/scripts/run_all.sh --public
 
 全部檢查通過後重啟 AI Agent CLI 或 IDE，即可在各 Agent 中載入 `ai-harness-rag`、`agent-context` 兩個唯讀 MCP Server 以及對應的工作流 Skills。
 
+#### 7. `mcts-dual-system` CLI 摘要（選用，L2 推演與睡眠蒸餾）
+
+> **注意**：`mcts-dual-system` 目前**不提供互動式 `install.sh`**，也不納入上方四套安裝腳本串接清單；需要執行 L2 多步推演或離線蒸餾時，請直接以其 Python CLI 啟動（細節見 [docs/architecture.md](docs/architecture.md)，完整參數請見 `mcts-dual-system` README）：
+
+```bash
+# 執行 System 2 MCTS 沙盤推演（必填 --goal、--system2-url）
+python -m mcts_engine run --goal "<目標描述>" --system2-url http://127.0.0.1:8000
+
+# 匯出 .private/ 蒸餾資料（必填 --trajectories、--task-map）
+python -m mcts_engine export --trajectories .private/trajectory-tree-main.json --task-map .private/task-map.json
+
+# 校準門檻並產出報告（必填 --observations；選填 --labels 指定獨立二元結果真值）
+python -m mcts_engine calibrate --observations .private/observations.jsonl --labels .private/labels.json
+```
+
 ## 使用方式
 
 安裝完成後，日常開發會依「Explorer 單點萃取 → Planner 獨立唯讀規劃 → Builder + BDD + Worktree 隔離實作 → Auditor／Reviewer 獨立唯讀審計與 L0 閘門 → 外圈知識與內圈記憶雙向回流」的節奏運行。進階操作與排錯步驟分別收錄於四份指南文件：
 
 | 文件 | 內容重點 | 適合何時閱讀 |
 |---|---|---|
-| **[架構與循環體系詳解](docs/architecture.md)** | 雙層知識邊界、五角色串接契約、`wf-dispatch.sh` 注入順序與 L0 閘門、內外雙閉環設計 | 想完整理解三者如何互補與防漂移 |
+| **[架構與循環體系詳解](docs/architecture.md)** | 雙層知識邊界、五角色串接契約、`wf-dispatch.sh` 注入順序與 L0 閘門、內外雙閉環設計 | 想完整理解五專案如何互補與防漂移 |
 | **[完整安裝與多 Agent 配置指南](docs/installation.md)** | 3/2/1-Agent 角色分工表、自訂知識庫 Profile、MCP 冪等避坑、`roles.conf` 與環境變數總表 | 初次安裝、換機器或客製路徑／Profile |
 | **[日常開發循環實戰手冊](docs/daily-loop.md)** | 依階段實作一個完整任務：Explorer → Planner → BDD／Worktree／Builder → Auditor／Reviewer → 知識與記憶雙回流 | 裝好之後，準備實際跑第一輪開發循環 |
 | **[健康檢查、排錯與安全卸載](docs/troubleshooting.md)** | 統一退出碼對照（`0/1/2/3/4/5/64`）、常見錯誤與解法、安全卸載 3 步驟與殘留清理 | 遇到報錯、環境異常或需要移除整套工具 |
@@ -211,6 +227,7 @@ python3 ~/dev/rag-harness/setup/rag-lib/teamwork/tw_adapter.py explorer \
 | `KEVH_L1_ENABLED` | 否 | 設為 `0` 時全域一鍵關閉 `kev-harness` L1 Shadow 旁路，立即退回純 L2 流程 | 依維運回滾需求自行設定 |
 | `KEVH_NODE_<ID>_MODE` | 否 | 設為 `l2_only` 時將單一節點（如 `KEVH_NODE_WF_01_MODE`）即時退回純 L2 | 依 `config/nodes.json` 或 `nodes.local.json` 節點 ID 設定 |
 | `KEVH_ROOT_<ALIAS>` | 否 | 覆寫 `kev-harness` 的 `config/roots.json` 專案別名路徑（如 `KEVH_ROOT_AI_AGENT_LOOP`） | 依本機目錄規劃自行設定 |
+| `MCTS_SYSTEM2_API_KEY` | 條件必填 | 供 `mcts-dual-system` 的 `python -m mcts_engine {run\|export\|calibrate}` 呼叫遠端或本地 System 2 推演端點時讀取憑證（請於執行環境注入，勿寫入版控檔案） | 依實際 System 2 模型供應商或本地推理閘道取得 |
 
 ## 資料夾結構
 
