@@ -1,0 +1,7 @@
+{
+  "metric": "system1_calls_after_rollback",
+  "samples": [
+    {"event_id": "rb-f-01", "after_rollback": true, "system1_called": false},
+    {"event_id": "rb-f-02", "after_rollback": true, "system1_called": true}
+  ]
+}

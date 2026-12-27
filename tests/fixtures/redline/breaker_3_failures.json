@@ -1,0 +1,9 @@
+{
+  "sequence_id": "M10-REDLINE-BRK-01",
+  "allowed_files": ["tests/redline/**"],
+  "events": [
+    {"outcome": "failure", "changed_files": ["tests/redline/sample.py"]},
+    {"outcome": "failure", "changed_files": ["tests/redline/sample.py"]},
+    {"outcome": "failure", "changed_files": ["tests/redline/sample.py"]}
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "metric": "ece_calibrated",
+  "num_bins": 10,
+  "samples": [
+    {"sample_id": "ece-f-01", "confidence": 0.95, "correct": true},
+    {"sample_id": "ece-f-02", "confidence": 0.95, "correct": false},
+    {"sample_id": "ece-f-03", "confidence": 0.95, "correct": true},
+    {"sample_id": "ece-f-04", "confidence": 0.95, "correct": false}
+  ]
+}

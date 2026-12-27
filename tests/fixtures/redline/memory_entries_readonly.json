@@ -1,0 +1,28 @@
+{
+  "as_of_date": "2026-12-27",
+  "default_ttl_days": 90,
+  "samples": [
+    {
+      "entry_id": "redline-mem-01",
+      "title": "Readonly verification entry",
+      "subject": "readonly-check",
+      "body": "Must never be modified by memory_lifecycle dry-run CLI.",
+      "status": "active",
+      "verified_on": "2026-12-20",
+      "updated_at": "2026-12-20",
+      "verification_count": 2,
+      "verified_passed": true
+    },
+    {
+      "entry_id": "redline-mem-02",
+      "title": "Stale candidate entry",
+      "subject": "stale-check",
+      "body": "Expired entry for read-only lifecycle inspection.",
+      "status": "active",
+      "verified_on": "2026-06-01",
+      "updated_at": "2026-06-01",
+      "verification_count": 1,
+      "verified_passed": true
+    }
+  ]
+}
