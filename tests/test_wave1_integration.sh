@@ -420,10 +420,13 @@ fi
 # Part B: Wave 1 Four Affected Repos Regression Suite Chain
 # ============================================================================
 SUMMARY_LINES=""
+FAILED_LOGS_DIR="${REPO_ROOT}/.scratch/m10_failed_logs"
+
 record_suite() {
   local repo="$1"
   local suite="$2"
   local rc="$3"
+  local saved_log="${4:--}"
   local status="PASS"
   if [ "$rc" -ne 0 ]; then
     status="FAIL"
@@ -431,7 +434,7 @@ record_suite() {
   else
     PASS_COUNT=$((PASS_COUNT + 1))
   fi
-  SUMMARY_LINES="${SUMMARY_LINES}${repo}|${suite}|${status}|${rc}"$'\n'
+  SUMMARY_LINES="${SUMMARY_LINES}${repo}|${suite}|${status}|${rc}|${saved_log}"$'\n'
 }
 
 run_repo_suite() {
@@ -442,6 +445,7 @@ run_repo_suite() {
   local safe_suite
   safe_suite="$(printf '%s' "$suite" | tr '/ ' '__')"
   local log_file="${WORK_TMP}/suite_${repo}_${safe_suite}.log"
+  local saved_log="-"
   printf '[RUN]  %s :: %s\n' "$repo" "$suite"
   set +e
   (cd "$workdir" && "$@") >"$log_file" 2>&1
@@ -450,10 +454,13 @@ run_repo_suite() {
   if [ "$rc" -eq 0 ]; then
     printf '[PASS] %s :: %s (exit 0)\n' "$repo" "$suite"
   else
-    printf '[FAIL] %s :: %s (exit %d)\n' "$repo" "$suite" "$rc" >&2
+    mkdir -p "$FAILED_LOGS_DIR"
+    saved_log="${FAILED_LOGS_DIR}/suite_${repo}_${safe_suite}_$$.log"
+    cp "$log_file" "$saved_log"
+    printf '[FAIL] %s :: %s (exit %d) [saved log: %s]\n' "$repo" "$suite" "$rc" "$saved_log" >&2
     tail -n 40 "$log_file" >&2 || true
   fi
-  record_suite "$repo" "$suite" "$rc"
+  record_suite "$repo" "$suite" "$rc" "$saved_log"
 }
 
 if [ "$E2E_ONLY" -eq 0 ]; then
@@ -485,6 +492,11 @@ if [ "$E2E_ONLY" -eq 0 ]; then
   # 3. rag-harness (isolated clean clone)
   run_repo_suite "rag-harness" "run_rag_all.sh" "$CLEAN_RAG_ROOT" \
     /bin/bash setup/rag-lib/tests/run_rag_all.sh
+  run_repo_suite "rag-harness" "m5_m6_queue_tests" "$CLEAN_RAG_ROOT" \
+    env PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest \
+    setup/rag-lib/tests/test_queue_readonly.py \
+    setup/rag-lib/tests/test_approve_promote.py \
+    setup/rag-lib/tests/test_multi_corpus_rebuild.py -v
   run_repo_suite "rag-harness" "test_link_prompt.sh" "$CLEAN_RAG_ROOT" \
     /bin/bash setup/tests/test_link_prompt.sh
 
@@ -492,6 +504,9 @@ if [ "$E2E_ONLY" -eq 0 ]; then
   run_repo_suite "agent-context" "pytest_memory_and_verify" "$AC_ROOT" \
     env PATH="/opt/homebrew/bin:${PATH}" PYTHONPATH=src "$AC_PYTHON" \
     -m pytest tests/test_memory_lifecycle.py tests/test_verify_mvp.py -q -W error
+  run_repo_suite "agent-context" "pytest_full_suite" "$AC_ROOT" \
+    env PATH="/opt/homebrew/bin:${PATH}" PYTHONPATH=src "$AC_PYTHON" \
+    -m pytest tests -q -W error -W ignore::pytest.PytestUnraisableExceptionWarning
   if [ "$FULL_AC_PYTEST" -eq 1 ]; then
     run_repo_suite "agent-context" "scripts/verify_mvp.py (full)" "$AC_ROOT" \
       env PATH="/opt/homebrew/bin:${PATH}" PYTHONPATH=src "$AC_PYTHON" \
@@ -503,11 +518,11 @@ if [ "$E2E_ONLY" -eq 0 ]; then
   fi
 
   printf '\n=== Part B Per-Repo Summary Table ===\n'
-  printf '%-16s | %-36s | %-6s | %s\n' "Repository" "Suite" "Result" "Exit"
-  printf '%-16s-+-%-36s-+-%-6s-+-%s\n' "----------------" "------------------------------------" "------" "----"
-  printf '%s' "$SUMMARY_LINES" | while IFS='|' read -r r_repo r_suite r_status r_rc; do
+  printf '%-16s | %-36s | %-6s | %-4s | %s\n' "Repository" "Suite" "Result" "Exit" "Preserved Log"
+  printf '%-16s-+-%-36s-+-%-6s-+-%-4s-+-%s\n' "----------------" "------------------------------------" "------" "----" "-------------"
+  printf '%s' "$SUMMARY_LINES" | while IFS='|' read -r r_repo r_suite r_status r_rc r_log; do
     [ -n "$r_repo" ] || continue
-    printf '%-16s | %-36s | %-6s | %s\n' "$r_repo" "$r_suite" "$r_status" "$r_rc"
+    printf '%-16s | %-36s | %-6s | %-4s | %s\n' "$r_repo" "$r_suite" "$r_status" "$r_rc" "$r_log"
   done
 fi
 

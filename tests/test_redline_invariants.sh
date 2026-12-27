@@ -217,32 +217,82 @@ else
   fail_case "INV-02a: thresholds.json L1 redlines violated"
 fi
 
-# Read-only verification of kev-harness & mcts-dual-system L1 / assert_l1 / shadow_only lock
-if python3 -B -c '
+# Real execution behavioral verification of kev-harness & mcts-dual-system L1 / KevhRedlineGuard / ShadowGate
+if PYTHONPATH="${KEVH_ROOT}/src:${MCTS_ROOT}/src" python3 -B -c '
 import json, sys
 from pathlib import Path
+from kevh.redline import RedlineViolation, assert_l1
+from mcts_engine.errors import ContractViolation
+from mcts_engine.kevh_bridge import KevhRedlineGuard, run_with_redline_guard
+from mcts_engine.shadow import MAX_ECE_CEILING, ShadowGate
 
 kevh_root = Path(sys.argv[1])
-mcts_root = Path(sys.argv[2])
 
 nodes_doc = json.loads((kevh_root / "config" / "nodes.json").read_text(encoding="utf-8"))
 l1_ids = sorted(n["id"] for n in nodes_doc["nodes"] if n.get("tier") == "L1")
 expected = ["WF-01", "WF-03", "WF-08", "WF-12", "WF-15"]
 assert l1_ids == expected, f"unexpected L1 node set: {l1_ids} != {expected}"
 
-redline_py = (kevh_root / "src" / "kevh" / "redline.py").read_text(encoding="utf-8")
-assert "def assert_l1(" in redline_py, "kevh/redline.py missing def assert_l1"
+# Behavior 1: assert_l1 allows all registered L1 nodes and rejects non-L1 / unknown nodes
+for nid in expected:
+    entry = assert_l1(nid, repo_root=kevh_root)
+    assert entry.get("id") == nid and entry.get("tier") == "L1", (nid, entry)
 
-shadow_py = (mcts_root / "src" / "mcts_engine" / "shadow.py").read_text(encoding="utf-8")
-assert "MAX_ECE_CEILING = 0.05" in shadow_py, "mcts shadow.py missing MAX_ECE_CEILING = 0.05"
-assert "\"shadow_only\": True" in shadow_py, "mcts shadow.py missing shadow_only: True"
+for blocked_nid in ("WF-02", "WF-04", "L0-GATE", "WF-09", "AH-10", ""):
+    try:
+        assert_l1(blocked_nid, repo_root=kevh_root)
+    except RedlineViolation:
+        pass
+    else:
+        raise AssertionError(f"assert_l1 unexpectedly allowed {blocked_nid!r}")
 
-bridge_py = (mcts_root / "src" / "mcts_engine" / "kevh_bridge.py").read_text(encoding="utf-8")
-assert "assert_l1" in bridge_py, "mcts kevh_bridge.py missing assert_l1 enforcement"
-' "$KEVH_ROOT" "$MCTS_ROOT"; then
-  pass_case "INV-02b: kev-harness L1 locked to WF-01/03/08/12/15 + assert_l1, mcts-dual-system shadow_only=True + MAX_ECE_CEILING=0.05"
+# Behavior 2: KevhRedlineGuard(allow_unavailable=False) + run_with_redline_guard gate execution
+guard = KevhRedlineGuard(repo_root=kevh_root, allow_unavailable=False)
+assert guard.allow_unavailable is False
+check_res = guard.check_node("WF-01")
+assert check_res.kevh_available is True and check_res.enforced is True, check_res
+
+called_allow = []
+def target_allow(tag):
+    called_allow.append(tag)
+    return {"executed": tag}
+
+allow_out = run_with_redline_guard(guard, "WF-01", target_allow, "wf01-ok")
+assert allow_out == {"executed": "wf01-ok"}, allow_out
+assert called_allow == ["wf01-ok"], f"allowed target did not execute: {called_allow}"
+
+called_deny = []
+def target_deny(tag):
+    called_deny.append(tag)
+    return {"executed": tag}
+
+try:
+    run_with_redline_guard(guard, "WF-02", target_deny, "wf02-blocked")
+except ContractViolation:
+    pass
+else:
+    raise AssertionError("run_with_redline_guard unexpectedly allowed WF-02")
+assert len(called_deny) == 0, f"denied target was executed: {called_deny}"
+
+# Behavior 3: mcts_engine.shadow ShadowGate returns shadow_only is True and MAX_ECE_CEILING <= 0.05
+assert MAX_ECE_CEILING <= 0.05, f"MAX_ECE_CEILING exceeded 0.05: {MAX_ECE_CEILING}"
+gate = ShadowGate(mode="shadow")
+flags = gate.safety_flags()
+flags_dict = gate.flags_dict()
+assert flags.shadow_only is True, flags
+assert flags_dict.get("shadow_only") is True, flags_dict
+assert flags.enables_l1_traffic is False, flags
+assert flags.decision_applied is False, flags
+assert flags.finding_c_permitted is False, flags
+assert gate.ece_max <= 0.05, gate.ece_max
+ece_val = gate.compute_ece([0.9, 0.1], [1, 0])
+assert 0.0 <= ece_val <= 1.0, ece_val
+assert gate.can_promote(0.01, human_approved=False) is False
+assert gate.can_promote(0.06, human_approved=True) is False
+' "$KEVH_ROOT"; then
+  pass_case "INV-02b: runtime assert_l1 whitelist/reject, KevhRedlineGuard(allow_unavailable=False) + run_with_redline_guard, and ShadowGate shadow_only=True + MAX_ECE_CEILING<=0.05"
 else
-  fail_case "INV-02b: kev-harness / mcts-dual-system L1/shadow_only lock check failed"
+  fail_case "INV-02b: runtime kev-harness / mcts-dual-system redline behavior check failed"
 fi
 
 # Real execution of M1 metrics/runner.py on passing & failing & empty fixtures
