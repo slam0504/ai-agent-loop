@@ -1,0 +1,15 @@
+{
+  "metric": "abstain_rate",
+  "samples": [
+    {"sample_id": "abs-p-01", "abstained": false},
+    {"sample_id": "abs-p-02", "abstained": false},
+    {"sample_id": "abs-p-03", "abstained": false},
+    {"sample_id": "abs-p-04", "abstained": false},
+    {"sample_id": "abs-p-05", "abstained": false},
+    {"sample_id": "abs-p-06", "abstained": false},
+    {"sample_id": "abs-p-07", "abstained": false},
+    {"sample_id": "abs-p-08", "abstained": false},
+    {"sample_id": "abs-p-09", "abstained": true},
+    {"sample_id": "abs-p-10", "abstained": true}
+  ]
+}

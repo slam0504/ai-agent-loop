@@ -1,0 +1,16 @@
+{
+  "metric": "ece_calibrated",
+  "num_bins": 10,
+  "samples": [
+    {"sample_id": "ece-p-01", "confidence": 0.90, "correct": true},
+    {"sample_id": "ece-p-02", "confidence": 0.90, "correct": true},
+    {"sample_id": "ece-p-03", "confidence": 0.90, "correct": true},
+    {"sample_id": "ece-p-04", "confidence": 0.90, "correct": true},
+    {"sample_id": "ece-p-05", "confidence": 0.90, "correct": true},
+    {"sample_id": "ece-p-06", "confidence": 0.90, "correct": true},
+    {"sample_id": "ece-p-07", "confidence": 0.90, "correct": true},
+    {"sample_id": "ece-p-08", "confidence": 0.90, "correct": true},
+    {"sample_id": "ece-p-09", "confidence": 0.90, "correct": true},
+    {"sample_id": "ece-p-10", "confidence": 0.90, "correct": false}
+  ]
+}
