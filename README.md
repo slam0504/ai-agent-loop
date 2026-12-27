@@ -174,8 +174,9 @@ KEV_HARNESS_PRIVATE_DIR="" bash ~/dev/kev-harness/scripts/run_all.sh --public
 > **注意**：`mcts-dual-system` 目前**不提供互動式 `install.sh`**，也不納入上方四套安裝腳本串接清單；需要執行 L2 多步推演或離線蒸餾時，請直接以其 Python CLI 啟動（細節見 [docs/architecture.md](docs/architecture.md)，完整參數請見 `mcts-dual-system` README）：
 
 ```bash
-# 執行 System 2 MCTS 沙盤推演（必填 --goal、--system2-url）
-python -m mcts_engine run --goal "<目標描述>" --system2-url http://127.0.0.1:8000
+# 執行 System 2 MCTS 沙盤推演（必填 --goal、--system2-url；可選雙層唯讀記憶 --memory-rag --memory-ac，加 --require-memory 為 fail-closed）
+python -m mcts_engine run --goal "<目標描述>" --system2-url http://127.0.0.1:8000 \
+  --memory-rag --memory-ac --memory-timeout 10 --require-memory
 
 # 匯出 .private/ 蒸餾資料（必填 --trajectories、--task-map）
 python -m mcts_engine export --trajectories .private/trajectory-tree-main.json --task-map .private/task-map.json
