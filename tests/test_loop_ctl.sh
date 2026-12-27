@@ -103,6 +103,16 @@ assert_exit_code "SC-01f: missing option value" 64 "$LAST_RC"
 run_capture "${WORK_TMP}/sc01_baddate.out" "${WORK_TMP}/sc01_baddate.err" /bin/bash "$LOOP_CTL" status --no-link --as-of 2026-02-30
 assert_exit_code "SC-01g: invalid --as-of date" 64 "$LAST_RC"
 
+if grep -q '<<' "$LOOP_CTL"; then
+  fail_case "SC-01h: scripts/loop-ctl.sh still contains heredoc (<<)"
+else
+  pass_case "SC-01h: zero heredocs in scripts/loop-ctl.sh"
+fi
+
+TMPDIR="/nonexistent/ro-sandbox" run_capture "${WORK_TMP}/sc01_ro_tmp.out" "${WORK_TMP}/sc01_ro_tmp.err" \
+  /bin/bash "$LOOP_CTL" status --no-link --json
+assert_exit_code "SC-01i: execute with non-writable TMPDIR (no heredoc temp files)" 0 "$LAST_RC"
+
 # ============================================================================
 # SC-02: --no-link standalone mode (no external reads, no writes, exit 0)
 # ============================================================================
@@ -276,6 +286,69 @@ PY
 pass_case "SC-04: pending 4-state contract & never-0-on-failure verified"
 
 # ============================================================================
+# SC-04c: Regression for WORKFLOW_RAG_PROFILE & WORKFLOW_RAG_CORPUS_ROOT forwarding
+# ============================================================================
+EMPTY_STAGING="${WORK_TMP}/empty_staging"
+CORPUS_DIR="${WORK_TMP}/corpus_dir"
+VALID_PROFILE="${WORK_TMP}/valid_profile.json"
+mkdir -p "$EMPTY_STAGING" "$CORPUS_DIR"
+printf '{"project_id":"test"}\n' > "$VALID_PROFILE"
+
+MOCK_PENDING_MODE="respect_env_and_args" \
+WORKFLOW_RAG_PROFILE="/nonexistent/profile.json" \
+WORKFLOW_RAG_CORPUS_ROOT="$CORPUS_DIR" \
+MOCK_EXPECT_ARG_PROFILE="/nonexistent/profile.json" \
+MOCK_EXPECT_ENV_PROFILE="/nonexistent/profile.json" \
+MOCK_EXPECT_ARG_CORPUS="$CORPUS_DIR" \
+MOCK_EXPECT_ENV_CORPUS="$CORPUS_DIR" \
+  run_capture "${WORK_TMP}/sc04c_pre_badprof.out" "${WORK_TMP}/sc04c_pre_badprof.err" \
+  /bin/bash "$LOOP_CTL" pending --json --workflow-root "$MOCK_WF" --rag-root "$MOCK_RAG" --staging-dir "$EMPTY_STAGING"
+assert_exit_code "SC-04c1: pre-audit-pending preserves bad WORKFLOW_RAG_PROFILE" 0 "$LAST_RC"
+assert_no_host_path_leak "SC-04c1: pre-audit-pending bad profile" "${WORK_TMP}/sc04c_pre_badprof.out"
+
+MOCK_RAG_QUEUE_MODE="respect_args" \
+WORKFLOW_RAG_PROFILE="/nonexistent/profile.json" \
+WORKFLOW_RAG_CORPUS_ROOT="$CORPUS_DIR" \
+MOCK_EXPECT_ARG_PROFILE="/nonexistent/profile.json" \
+MOCK_EXPECT_ARG_CORPUS="$CORPUS_DIR" \
+  run_capture "${WORK_TMP}/sc04c_rq_badprof.out" "${WORK_TMP}/sc04c_rq_badprof.err" \
+  /bin/bash "$LOOP_CTL" pending --json --workflow-root "${WORK_TMP}/no-such-wf" --rag-root "$MOCK_RAG" --staging-dir "$EMPTY_STAGING"
+assert_exit_code "SC-04c2: rag_queue fallback forwards bad WORKFLOW_RAG_PROFILE" 0 "$LAST_RC"
+assert_no_host_path_leak "SC-04c2: rag_queue bad profile" "${WORK_TMP}/sc04c_rq_badprof.out"
+
+MOCK_PENDING_MODE="respect_env_and_args" \
+WORKFLOW_RAG_PROFILE="$VALID_PROFILE" \
+WORKFLOW_RAG_CORPUS_ROOT="$CORPUS_DIR" \
+  run_capture "${WORK_TMP}/sc04c_pre_okprof.out" "${WORK_TMP}/sc04c_pre_okprof.err" \
+  /bin/bash "$LOOP_CTL" pending --json --workflow-root "$MOCK_WF" --rag-root "$MOCK_RAG" --staging-dir "$EMPTY_STAGING"
+assert_exit_code "SC-04c3: pre-audit-pending valid profile + empty staging -> zero" 0 "$LAST_RC"
+
+MOCK_RAG_QUEUE_MODE="respect_args" \
+WORKFLOW_RAG_PROFILE="$VALID_PROFILE" \
+WORKFLOW_RAG_CORPUS_ROOT="$CORPUS_DIR" \
+  run_capture "${WORK_TMP}/sc04c_rq_okprof.out" "${WORK_TMP}/sc04c_rq_okprof.err" \
+  /bin/bash "$LOOP_CTL" pending --json --workflow-root "${WORK_TMP}/no-such-wf" --rag-root "$MOCK_RAG" --staging-dir "$EMPTY_STAGING"
+assert_exit_code "SC-04c4: rag_queue fallback valid profile + empty staging -> zero" 0 "$LAST_RC"
+
+python3 -B - "$WORK_TMP" <<'PY'
+import json, os, sys
+base = sys.argv[1]
+def load(name):
+    return json.load(open(os.path.join(base, name)))["pending_approvals"]
+
+for bad in ("sc04c_pre_badprof.out", "sc04c_rq_badprof.out"):
+    d = load(bad)
+    assert d["state"] == "unknown", (bad, d)
+    assert d["count"] is None, (bad, d)
+
+for okf in ("sc04c_pre_okprof.out", "sc04c_rq_okprof.out"):
+    d = load(okf)
+    assert d["state"] == "zero", (okf, d)
+    assert d["count"] == 0, (okf, d)
+PY
+pass_case "SC-04c: WORKFLOW_RAG_PROFILE & WORKFLOW_RAG_CORPUS_ROOT regression verified"
+
+# ============================================================================
 # SC-05: Partial unavailable & all missing graceful degradation (exit 0)
 # ============================================================================
 MOCK_PENDING_MODE="zero" MOCK_AC_MODE="fail" run_capture \
@@ -391,23 +464,48 @@ assert_exit_code "SC-07c: reject --out existing directory" 2 "$LAST_RC"
 # SC-08: Read-only smoke test against real sibling repos if present
 # ============================================================================
 REAL_BASE=""
-for cand in "${REPO_ROOT}/.." "${REPO_ROOT}/../../../.."; do
+CAND_BASES=()
+if GIT_COMMON_DIR=$(git -C "$REPO_ROOT" rev-parse --git-common-dir 2>/dev/null || true); then
+  if [ -n "$GIT_COMMON_DIR" ]; then
+    case "$GIT_COMMON_DIR" in
+      /*) COMMON_ABS="$GIT_COMMON_DIR" ;;
+      *) COMMON_ABS="${REPO_ROOT}/${GIT_COMMON_DIR}" ;;
+    esac
+    if [ -d "$COMMON_ABS" ]; then
+      CAND_BASES+=("$(cd "${COMMON_ABS}/../.." && pwd -P)")
+    fi
+  fi
+fi
+CAND_BASES+=("${REPO_ROOT}/.." "${REPO_ROOT}/../../../..")
+if [ -n "${HOME:-}" ]; then
+  CAND_BASES+=("${HOME}/playground")
+fi
+
+for cand in "${CAND_BASES[@]}"; do
   if [ -d "${cand}/workflow" ] && [ -d "${cand}/rag-harness" ]; then
     REAL_BASE="$(cd "$cand" && pwd -P)"
     break
   fi
 done
+
 if [ -n "$REAL_BASE" ]; then
-  KEV_HARNESS_PRIVATE_DIR="" run_capture \
+  SC08_STAGING="${WORK_TMP}/sc08_empty_staging"
+  SC08_ROLES="${WORK_TMP}/sc08_empty_roles.conf"
+  mkdir -p "$SC08_STAGING"
+  : > "$SC08_ROLES"
+
+  KEV_HARNESS_PRIVATE_DIR="" WORKFLOW_CONFIG="$SC08_ROLES" run_capture \
     "${WORK_TMP}/sc08_real.out" "${WORK_TMP}/sc08_real.err" \
     /bin/bash "$LOOP_CTL" status --json \
+    --roles-conf "$SC08_ROLES" \
+    --staging-dir "$SC08_STAGING" \
     --workflow-root "${REAL_BASE}/workflow" \
     --rag-root "${REAL_BASE}/rag-harness" \
     --ac-root "${REAL_BASE}/project/agent-context-mcp-server" \
     --kevh-root "${REAL_BASE}/kev-harness" \
     --mcts-root "${REAL_BASE}/mcts-dual-system"
-  assert_exit_code "SC-08: real sibling repos status --json" 0 "$LAST_RC"
-  assert_no_host_path_leak "SC-08: real sibling repos status" "${WORK_TMP}/sc08_real.out"
+  assert_exit_code "SC-08a: real sibling repos status --json" 0 "$LAST_RC"
+  assert_no_host_path_leak "SC-08a: real sibling repos status" "${WORK_TMP}/sc08_real.out"
   python3 -B - "${WORK_TMP}/sc08_real.out" <<'PY'
 import json, sys
 st = json.load(open(sys.argv[1]))
@@ -418,7 +516,124 @@ assert st["subsystems"]["kev-harness"]["status"] == "shadow"
 assert st["subsystems"]["mcts-dual-system"]["status"] == "shadow"
 assert st["pending_approvals"]["state"] in ("count", "zero", "unavailable", "unknown")
 PY
-  pass_case "SC-08: real sibling repos read-only smoke verified"
+  pass_case "SC-08a: real sibling repos read-only smoke verified"
+
+  WORKFLOW_RAG_PROFILE="/nonexistent/profile.json" WORKFLOW_CONFIG="$SC08_ROLES" run_capture \
+    "${WORK_TMP}/sc08_adv_pre.out" "${WORK_TMP}/sc08_adv_pre.err" \
+    /bin/bash "$LOOP_CTL" pending --json \
+    --roles-conf "$SC08_ROLES" \
+    --workflow-root "${REAL_BASE}/workflow" \
+    --rag-root "${REAL_BASE}/rag-harness" \
+    --staging-dir "$SC08_STAGING"
+  assert_exit_code "SC-08b: real pre-audit-pending + nonexistent profile" 0 "$LAST_RC"
+  assert_no_host_path_leak "SC-08b: real pre-audit-pending" "${WORK_TMP}/sc08_adv_pre.out"
+
+  WORKFLOW_RAG_PROFILE="/nonexistent/profile.json" WORKFLOW_CONFIG="$SC08_ROLES" run_capture \
+    "${WORK_TMP}/sc08_adv_rq.out" "${WORK_TMP}/sc08_adv_rq.err" \
+    /bin/bash "$LOOP_CTL" pending --json \
+    --roles-conf "$SC08_ROLES" \
+    --workflow-root "${WORK_TMP}/no-wf" \
+    --rag-root "${REAL_BASE}/rag-harness" \
+    --staging-dir "$SC08_STAGING"
+  assert_exit_code "SC-08c: real rag_queue.py fallback + nonexistent profile" 0 "$LAST_RC"
+  assert_no_host_path_leak "SC-08c: real rag_queue.py fallback" "${WORK_TMP}/sc08_adv_rq.out"
+
+  python3 -B - "${WORK_TMP}/sc08_adv_pre.out" "${WORK_TMP}/sc08_adv_rq.out" <<'PY'
+import json, sys
+for p in sys.argv[1:]:
+    d = json.load(open(p))["pending_approvals"]
+    assert d["state"] == "unknown", (p, d)
+    assert d["count"] is None, (p, d)
+PY
+  pass_case "SC-08b/c: real sibling pending adversarial nonexistent profile -> unknown/null"
+else
+  printf '[SKIP] SC-08: real sibling repos (workflow, rag-harness) not found via git-common-dir or parent directories\n'
+fi
+
+# ============================================================================
+# SC-09: Real agent_context.memory_lifecycle.cli integration with realistic fixture
+# ============================================================================
+REAL_AC_ROOT=""
+if [ -n "$REAL_BASE" ] && [ -d "${REAL_BASE}/project/agent-context-mcp-server/src/agent_context/memory_lifecycle" ]; then
+  REAL_AC_ROOT="${REAL_BASE}/project/agent-context-mcp-server"
+else
+  for cand in "${CAND_BASES[@]}"; do
+    if [ -d "${cand}/project/agent-context-mcp-server/src/agent_context/memory_lifecycle" ]; then
+      REAL_AC_ROOT="${cand}/project/agent-context-mcp-server"
+      break
+    fi
+  done
+fi
+
+if [ -z "$REAL_AC_ROOT" ]; then
+  printf '[SKIP] SC-09: sibling repo project/agent-context-mcp-server not found\n'
+else
+  REAL_AC_PY=""
+  AC_PY_CANDIDATES=()
+  if [ -n "${LOOP_CTL_AC_PYTHON:-}" ]; then
+    AC_PY_CANDIDATES+=("$LOOP_CTL_AC_PYTHON")
+  fi
+  if [ -n "${WORKFLOW_AC_PYTHON:-}" ]; then
+    AC_PY_CANDIDATES+=("$WORKFLOW_AC_PYTHON")
+  fi
+  AC_PY_CANDIDATES+=("${REAL_AC_ROOT}/.venv/bin/python")
+  if [ -n "${HOME:-}" ]; then
+    AC_PY_CANDIDATES+=("${HOME}/.local/share/agent-context/.venv/bin/python")
+  fi
+  for sys_cand in /opt/homebrew/bin/python3.13 /opt/homebrew/bin/python3 "$(command -v python3 || true)"; do
+    if [ -n "$sys_cand" ]; then
+      AC_PY_CANDIDATES+=("$sys_cand")
+    fi
+  done
+
+  for py_cand in "${AC_PY_CANDIDATES[@]}"; do
+    if [ -x "$py_cand" ] && PYTHONPATH="${REAL_AC_ROOT}/src" "$py_cand" -B -m agent_context.memory_lifecycle.cli --help >/dev/null 2>&1; then
+      REAL_AC_PY="$py_cand"
+      break
+    fi
+  done
+
+  if [ -z "$REAL_AC_PY" ]; then
+    printf '[SKIP] SC-09: project/agent-context-mcp-server present but no Python environment with PyYAML/agent_context deps found\n'
+  else
+    SC09_DB="${WORK_TMP}/sc09_rag_rulings.sqlite"
+    SC09_ROLES="${WORK_TMP}/sc09_empty_roles.conf"
+    : > "$SC09_ROLES"
+    python3 -B - "${FIXTURE_DIR}/rag_rulings_fixture.sql" "$SC09_DB" <<'PY'
+import pathlib, sqlite3, sys
+sql_text = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
+conn = sqlite3.connect(sys.argv[2])
+conn.executescript(sql_text)
+conn.close()
+PY
+    MOCK_PENDING_MODE="zero" WORKFLOW_CONFIG="$SC09_ROLES" run_capture \
+      "${WORK_TMP}/sc09_real_ac.out" "${WORK_TMP}/sc09_real_ac.err" \
+      /bin/bash "$LOOP_CTL" status --json \
+      --roles-conf "$SC09_ROLES" \
+      --workflow-root "$MOCK_WF" \
+      --rag-root "$MOCK_RAG" \
+      --ac-root "$REAL_AC_ROOT" \
+      --ac-python "$REAL_AC_PY" \
+      --ac-memory-fixture "${FIXTURE_DIR}/memory_lifecycle_entries.json" \
+      --rag-db "$SC09_DB" \
+      --kevh-root "$MOCK_KEVH" \
+      --mcts-root "$MOCK_MCTS" \
+      --as-of 2026-12-27
+    assert_exit_code "SC-09: real agent_context.memory_lifecycle.cli status --json" 0 "$LAST_RC"
+    assert_no_host_path_leak "SC-09: real agent_context.memory_lifecycle.cli" "${WORK_TMP}/sc09_real_ac.out"
+    python3 -B - "${WORK_TMP}/sc09_real_ac.out" <<'PY'
+import json, sys
+st = json.load(open(sys.argv[1]))
+ac = st["subsystems"]["agent-context"]
+assert ac["status"] == "available", ac
+assert ac["memory_lifecycle"] == "available", ac
+assert ac["stale_count"] == 1, ac
+assert ac["conflict_count"] == 2, ac
+assert ac["draft_candidate_count"] == 1, ac
+assert ac["total_entries"] == 4, ac
+PY
+    pass_case "SC-09: real agent_context.memory_lifecycle.cli realistic fixture integration verified"
+  fi
 fi
 
 printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"

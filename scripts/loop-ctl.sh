@@ -25,38 +25,37 @@ SCRIPT_DIR=$(_loop_resolve_script_dir "${BASH_SOURCE[0]}")
 REPO_ROOT=$(cd -P "${SCRIPT_DIR}/.." && pwd)
 
 usage() {
-  cat <<'EOF'
-Usage: scripts/loop-ctl.sh <subcommand> [OPTIONS]
-
-Subcommands:
-  status      Aggregate cognitive status across all 5 repositories (read-only)
-  doctor      Read-only health check of required scripts and entrypoints
-  pending     Surface Pending RAG Approvals in 4-state contract (non-blocking)
-  dashboard   Generate offline single-page HTML cognitive dashboard (zero external CDN)
-
-Options:
-  --json                       Emit structured JSON output
-  --no-link                    Standalone mode: do not read sibling repos or roles.conf
-  --out <html_path>            Write dashboard HTML to path (rejects /tmp and .private)
-  --workflow-root <dir>        Override workflow repository root
-  --rag-root <dir>             Override rag-harness repository root
-  --ac-root <dir>              Override agent-context-mcp-server repository root
-  --kevh-root <dir>            Override kev-harness repository root
-  --mcts-root <dir>            Override mcts-dual-system repository root
-  --staging-dir <dir>          Override rag-harness staging directory
-  --rag-db <file>              Optional read-only rag.sqlite path
-  --ac-python <bin>            Optional Python executable for agent-context
-  --ac-memory-dir <dir>        Optional local memory markdown directory (read-only)
-  --ac-memory-fixture <file>   Optional local memory JSON fixture (read-only)
-  --roles-conf <file>          Optional roles.conf override path
-  --as-of <YYYY-MM-DD>         Reference date for memory lifecycle evaluation
-  -h, --help                   Show this help message and exit 0
-
-Exit codes:
-  0   Success (including graceful unavailable/unknown degradation and --no-link)
-  2   Hard security/boundary block (e.g., --out targeting /tmp or .private)
-  64  CLI usage error (unknown subcommand, invalid flag, or malformed option)
-EOF
+  printf '%s\n' \
+    'Usage: scripts/loop-ctl.sh <subcommand> [OPTIONS]' \
+    '' \
+    'Subcommands:' \
+    '  status      Aggregate cognitive status across all 5 repositories (read-only)' \
+    '  doctor      Read-only health check of required scripts and entrypoints' \
+    '  pending     Surface Pending RAG Approvals in 4-state contract (non-blocking)' \
+    '  dashboard   Generate offline single-page HTML cognitive dashboard (zero external CDN)' \
+    '' \
+    'Options:' \
+    '  --json                       Emit structured JSON output' \
+    '  --no-link                    Standalone mode: do not read sibling repos or roles.conf' \
+    '  --out <html_path>            Write dashboard HTML to path (rejects /tmp and .private)' \
+    '  --workflow-root <dir>        Override workflow repository root' \
+    '  --rag-root <dir>             Override rag-harness repository root' \
+    '  --ac-root <dir>              Override agent-context-mcp-server repository root' \
+    '  --kevh-root <dir>            Override kev-harness repository root' \
+    '  --mcts-root <dir>            Override mcts-dual-system repository root' \
+    '  --staging-dir <dir>          Override rag-harness staging directory' \
+    '  --rag-db <file>              Optional read-only rag.sqlite path' \
+    '  --ac-python <bin>            Optional Python executable for agent-context' \
+    '  --ac-memory-dir <dir>        Optional local memory markdown directory (read-only)' \
+    '  --ac-memory-fixture <file>   Optional local memory JSON fixture (read-only)' \
+    '  --roles-conf <file>          Optional roles.conf override path' \
+    '  --as-of <YYYY-MM-DD>         Reference date for memory lifecycle evaluation' \
+    '  -h, --help                   Show this help message and exit 0' \
+    '' \
+    'Exit codes:' \
+    '  0   Success (including graceful unavailable/unknown degradation and --no-link)' \
+    '  2   Hard security/boundary block (e.g., --out targeting /tmp or .private)' \
+    '  64  CLI usage error (unknown subcommand, invalid flag, or malformed option)'
 }
 
 _loop_find_python() {
@@ -307,7 +306,7 @@ print(json.dumps({
 
 export LOOP_CTL_CFG_JSON
 
-"$PY_BIN" -B - <<'PY'
+"$PY_BIN" -B -c '
 from __future__ import annotations
 
 from datetime import date, datetime
@@ -325,10 +324,10 @@ EXIT_BLOCKED = 2
 EXIT_USAGE = 64
 
 _ABS_PATH_TOKEN_RE = re.compile(
-    r"(?:file:/+[^\s'\"`<>]+|(?:^|(?<=[\s'\"`:=;,(\[]))/(?:Users|home|private|var|tmp|opt|etc|Volumes)[^\s'\"`<>]*)"
+    r"(?:file:/+[^\s\x27\"`<>]+|(?:^|(?<=[\s\x27\"`:=;,(\[]))/(?:Users|home|private|var|tmp|opt|etc|Volumes)[^\s\x27\"`<>]*)"
 )
 _GENERIC_ABS_TOKEN_RE = re.compile(
-    r"(?:^|(?<=[\s'\"`:=;,(\[]))(?:[A-Za-z]:[\\/][^\s'\"`<>]+|/(?:[^\s/'\"`<>]+/)+[^\s/'\"`<>]*)"
+    r"(?:^|(?<=[\s\x27\"`:=;,(\[]))(?:[A-Za-z]:[\\/][^\s\x27\"`<>]+|/(?:[^\s/\x27\"`<>]+/)+[^\s/\x27\"`<>]*)"
 )
 
 
@@ -339,10 +338,22 @@ def _sanitize_reason(text: str) -> str:
 
 def _collect_known_paths(cfg: Mapping[str, Any]) -> List[str]:
     items: List[str] = []
-    for env_key in ("HOME", "TMPDIR", "TEMP", "TMP", "PWD", "WORKFLOW_HOME", "WORKFLOW_CONFIG"):
+    for env_key in (
+        "HOME",
+        "TMPDIR",
+        "TEMP",
+        "TMP",
+        "PWD",
+        "WORKFLOW_HOME",
+        "WORKFLOW_CONFIG",
+        "WORKFLOW_RAG_CORPUS_ROOT",
+    ):
         val = os.environ.get(env_key, "")
         if val:
             items.append(val)
+    rag_prof_env = os.environ.get("WORKFLOW_RAG_PROFILE", "").strip()
+    if rag_prof_env and (os.path.isabs(rag_prof_env) or os.path.sep in rag_prof_env):
+        items.append(rag_prof_env)
     try:
         items.append(os.getcwd())
     except OSError:
@@ -471,12 +482,12 @@ def validate_as_of(raw_val: Optional[str]) -> str:
     if raw_val is None:
         return date.today().isoformat()
     if not re.match(r"^\d{4}-\d{2}-\d{2}$", raw_val):
-        sys.stderr.write(f"Error: invalid --as-of date '{_sanitize_reason(raw_val)}' (expected YYYY-MM-DD)\n")
+        sys.stderr.write(f"Error: invalid --as-of date \x27{_sanitize_reason(raw_val)}\x27 (expected YYYY-MM-DD)\n")
         raise SystemExit(EXIT_USAGE)
     try:
         datetime.strptime(raw_val, "%Y-%m-%d")
     except ValueError:
-        sys.stderr.write(f"Error: invalid --as-of calendar date '{_sanitize_reason(raw_val)}'\n")
+        sys.stderr.write(f"Error: invalid --as-of calendar date \x27{_sanitize_reason(raw_val)}\x27\n")
         raise SystemExit(EXIT_USAGE)
     return raw_val
 
@@ -506,7 +517,7 @@ def _read_roles_conf(roles_conf_path: Optional[str]) -> Dict[str, str]:
                 continue
             k, v = line.split("=", 1)
             key = k.strip()
-            val = v.strip().strip('"').strip("'")
+            val = v.strip().strip("\"").strip("\x27")
             if key and val:
                 parsed[key] = val
         break
@@ -529,6 +540,8 @@ def _resolve_roots(cfg: Mapping[str, Any]) -> Dict[str, Optional[str]]:
             "kevh_root": None,
             "mcts_root": None,
             "staging_dir": None,
+            "rag_profile": None,
+            "rag_corpus_root": None,
             "rag_db": None,
             "ac_python": None,
             "ac_memory_dir": None,
@@ -604,6 +617,14 @@ def _resolve_roots(cfg: Mapping[str, Any]) -> Dict[str, Optional[str]]:
     elif os.environ.get("WORKFLOW_RAG_STAGING_DIR", "").strip():
         staging_dir = os.path.expanduser(os.environ["WORKFLOW_RAG_STAGING_DIR"].strip())
 
+    rag_profile: Optional[str] = None
+    if os.environ.get("WORKFLOW_RAG_PROFILE", "").strip():
+        rag_profile = os.path.expanduser(os.environ["WORKFLOW_RAG_PROFILE"].strip())
+
+    rag_corpus_root: Optional[str] = None
+    if os.environ.get("WORKFLOW_RAG_CORPUS_ROOT", "").strip():
+        rag_corpus_root = os.path.expanduser(os.environ["WORKFLOW_RAG_CORPUS_ROOT"].strip())
+
     rag_db: Optional[str] = None
     if cfg.get("rag_db") is not None:
         rag_db = os.path.expanduser(cfg["rag_db"])
@@ -643,6 +664,8 @@ def _resolve_roots(cfg: Mapping[str, Any]) -> Dict[str, Optional[str]]:
         "kevh_root": kevh_root,
         "mcts_root": mcts_root,
         "staging_dir": staging_dir,
+        "rag_profile": rag_profile,
+        "rag_corpus_root": rag_corpus_root,
         "rag_db": rag_db,
         "ac_python": ac_python,
         "ac_memory_dir": ac_memory_dir,
@@ -715,6 +738,8 @@ def probe_pending(roots: Mapping[str, Optional[str]], no_link: bool) -> Dict[str
     wf_root = roots.get("workflow_root")
     rag_root = roots.get("rag_root")
     staging_dir = roots.get("staging_dir")
+    rag_profile = roots.get("rag_profile")
+    rag_corpus_root = roots.get("rag_corpus_root")
 
     pre_audit_pending = (
         os.path.join(wf_root, "teamwork-workflow", "skill", "scripts", "pre-audit-pending.sh")
@@ -736,14 +761,16 @@ def probe_pending(roots: Mapping[str, Optional[str]], no_link: bool) -> Dict[str
             cmd.extend(["--rag-queue", rag_queue_py])
         if staging_dir:
             cmd.extend(["--staging-dir", staging_dir])
+        if rag_profile:
+            cmd.extend(["--profile", rag_profile])
+        if rag_corpus_root:
+            cmd.extend(["--corpus-root", rag_corpus_root])
         rc, out, _err, exec_err = _run_ro_cmd(
             cmd,
             strip_env_keys=(
                 "WORKFLOW_RAG_QUEUE_SCRIPT",
                 "WORKFLOW_RAG_HARNESS_ROOT",
                 "WORKFLOW_RAG_STAGING_DIR",
-                "WORKFLOW_RAG_PROFILE",
-                "WORKFLOW_RAG_CORPUS_ROOT",
             ),
         )
         if exec_err:
@@ -814,8 +841,12 @@ def probe_pending(roots: Mapping[str, Optional[str]], no_link: bool) -> Dict[str
 
     if has_rag_queue and rag_queue_py:
         cmd = [sys.executable, "-B", rag_queue_py, "list"]
+        if rag_profile:
+            cmd.extend(["--profile", rag_profile])
         if staging_dir:
             cmd.extend(["--staging-dir", staging_dir])
+        if rag_corpus_root:
+            cmd.extend(["--corpus-root", rag_corpus_root])
         rc, out, _err, exec_err = _run_ro_cmd(cmd)
         if exec_err:
             return {
@@ -969,7 +1000,8 @@ def probe_workflow(roots: Mapping[str, Optional[str]], no_link: bool, *, deep: b
                 caps[key] = _probe_python_help(fpath)
             else:
                 rc, _o, _e, err = _run_ro_cmd(["/bin/bash", "-n", fpath])
-                caps[key] = "available" if (err is None and rc == 0) else f"unknown ({_sanitize_reason(err or f'exit_{rc}')})"
+                rc_reason = f"exit_{rc}"
+                caps[key] = "available" if (err is None and rc == 0) else f"unknown ({_sanitize_reason(err or rc_reason)})"
         else:
             caps[key] = "available" if info["executable"] or fpath.endswith(".py") else "degraded"
         if caps[key] == "available":
@@ -1386,6 +1418,23 @@ def _build_dimensions(
     kevh = subsystems["kev-harness"]
     mcts = subsystems["mcts-dual-system"]
 
+    wf_caps = wf["capabilities"]
+    wf_triage = wf_caps["triage"]
+    wf_breaker = wf_caps["circuit_breaker"]
+    wf_gate = wf_caps["state_gate"]
+    rag_status = rag["status"]
+    pending_line = pending["line"]
+    ac_status = ac["status"]
+    kevh_status = kevh["status"]
+    kevh_l1 = kevh["l1_enabled"]
+    kevh_priv = kevh["private_dir_mode"]
+    ac_stale = ac.get("stale_count") if ac.get("stale_count") is not None else "n/a"
+    ac_conflicts = ac.get("conflict_count") if ac.get("conflict_count") is not None else "n/a"
+    p_state = pending["state"]
+    p_cnt = pending["count"]
+    p_cnt_suffix = f" ({p_cnt})" if p_cnt is not None else ""
+    mcts_status = mcts["status"]
+
     return [
         {
             "id": "perception",
@@ -1395,9 +1444,9 @@ def _build_dimensions(
             "stage": wf["stage"],
             "status": wf["status"],
             "summary": (
-                f"triage={wf['capabilities']['triage']}, "
-                f"breaker={wf['capabilities']['circuit_breaker']}, "
-                f"state_gate={wf['capabilities']['state_gate']}"
+                f"triage={wf_triage}, "
+                f"breaker={wf_breaker}, "
+                f"state_gate={wf_gate}"
             ),
         },
         {
@@ -1416,8 +1465,8 @@ def _build_dimensions(
                 ))
             ),
             "summary": (
-                f"rag={rag['status']} ({pending['line']}); "
-                f"ac={ac['status']}"
+                f"rag={rag_status} ({pending_line}); "
+                f"ac={ac_status}"
             ),
         },
         {
@@ -1428,9 +1477,9 @@ def _build_dimensions(
             "stage": kevh["stage"],
             "status": kevh["status"],
             "summary": (
-                f"status={kevh['status']}, "
-                f"l1_enabled={kevh['l1_enabled']}, "
-                f"private_dir={kevh['private_dir_mode']}"
+                f"status={kevh_status}, "
+                f"l1_enabled={kevh_l1}, "
+                f"private_dir={kevh_priv}"
             ),
         },
         {
@@ -1441,10 +1490,10 @@ def _build_dimensions(
             "stage": "As-Is",
             "status": ac["status"],
             "summary": (
-                f"stale={ac.get('stale_count') if ac.get('stale_count') is not None else 'n/a'}, "
-                f"conflicts={ac.get('conflict_count') if ac.get('conflict_count') is not None else 'n/a'}, "
-                f"pending={pending['state']}"
-                + (f" ({pending['count']})" if pending["count"] is not None else "")
+                f"stale={ac_stale}, "
+                f"conflicts={ac_conflicts}, "
+                f"pending={p_state}"
+                f"{p_cnt_suffix}"
             ),
         },
         {
@@ -1454,7 +1503,7 @@ def _build_dimensions(
             "repo": "mcts-dual-system",
             "stage": mcts["stage"],
             "status": mcts["status"],
-            "summary": f"status={mcts['status']} (L2 MCTS + sleep distillation)",
+            "summary": f"status={mcts_status} (L2 MCTS + sleep distillation)",
         },
     ]
 
@@ -1481,12 +1530,18 @@ def _render_dashboard_html(
     dim_cards: List[str] = []
     for dim in dimensions:
         cls = _badge_cls(str(dim["status"]))
+        dim_zh = html.escape(str(dim["zh"]))
+        dim_en = html.escape(str(dim["en"]))
+        dim_status = html.escape(str(dim["status"]))
+        dim_repo = html.escape(str(dim["repo"]))
+        dim_stage = html.escape(str(dim["stage"]))
+        dim_summary = html.escape(str(dim["summary"]))
         dim_cards.append(
             "<article class=\"card\">"
-            f"<div class=\"card-head\"><span class=\"dim-title\">{html.escape(str(dim['zh']))} · {html.escape(str(dim['en']))}</span>"
-            f"<span class=\"badge {cls}\">{html.escape(str(dim['status']))}</span></div>"
-            f"<div class=\"meta\">Repo: <code>{html.escape(str(dim['repo']))}</code> · Stage: <strong>{html.escape(str(dim['stage']))}</strong></div>"
-            f"<p class=\"summary\">{html.escape(str(dim['summary']))}</p>"
+            f"<div class=\"card-head\"><span class=\"dim-title\">{dim_zh} · {dim_en}</span>"
+            f"<span class=\"badge {cls}\">{dim_status}</span></div>"
+            f"<div class=\"meta\">Repo: <code>{dim_repo}</code> · Stage: <strong>{dim_stage}</strong></div>"
+            f"<p class=\"summary\">{dim_summary}</p>"
             "</article>"
         )
 
@@ -1495,11 +1550,13 @@ def _render_dashboard_html(
         sub = subsystems[name]
         cls = _badge_cls(str(sub["status"]))
         reason = sub.get("reason") or "-"
+        sub_stage = html.escape(str(sub["stage"]))
+        sub_status = html.escape(str(sub["status"]))
         sub_rows.append(
             "<tr>"
             f"<td><code>{html.escape(name)}</code></td>"
-            f"<td>{html.escape(str(sub['stage']))}</td>"
-            f"<td><span class=\"badge {cls}\">{html.escape(str(sub['status']))}</span></td>"
+            f"<td>{sub_stage}</td>"
+            f"<td><span class=\"badge {cls}\">{sub_status}</span></td>"
             f"<td>{html.escape(str(reason))}</td>"
             "</tr>"
         )
@@ -1507,6 +1564,11 @@ def _render_dashboard_html(
     p_cls = _badge_cls(str(pending["state"]))
     p_count_display = str(pending["count"]) if pending["count"] is not None else "-"
     p_reason_display = str(pending["reason"]) if pending.get("reason") else "-"
+    dim_cards_html = "".join(dim_cards)
+    sub_rows_html = "".join(sub_rows)
+    p_line_html = html.escape(str(pending["line"]))
+    p_state_html = html.escape(str(pending["state"]))
+    p_source_html = html.escape(str(pending.get("source") or "none"))
 
     return f"""<!DOCTYPE html>
 <html lang="zh-Hant">
@@ -1629,16 +1691,16 @@ def _render_dashboard_html(
 
   <h2>5 Cognitive Dimensions (感受 · 記憶 · 反射 · 經驗 · 學習)</h2>
   <section class="grid">
-    {''.join(dim_cards)}
+    {dim_cards_html}
   </section>
 
   <h2>Pending RAG Approvals Queue</h2>
   <section class="card">
     <div class="card-head">
-      <span class="dim-title">{html.escape(str(pending['line']))}</span>
-      <span class="badge {p_cls}">{html.escape(str(pending['state']))}</span>
+      <span class="dim-title">{p_line_html}</span>
+      <span class="badge {p_cls}">{p_state_html}</span>
     </div>
-    <div class="meta">Count: <strong>{html.escape(p_count_display)}</strong> · Reason: <code>{html.escape(p_reason_display)}</code> · Source: <code>{html.escape(str(pending.get('source') or 'none'))}</code></div>
+    <div class="meta">Count: <strong>{html.escape(p_count_display)}</strong> · Reason: <code>{html.escape(p_reason_display)}</code> · Source: <code>{p_source_html}</code></div>
   </section>
 
   <h2>Subsystems Status</h2>
@@ -1647,7 +1709,7 @@ def _render_dashboard_html(
       <tr><th>Subsystem</th><th>Stage</th><th>Status</th><th>Detail / Reason</th></tr>
     </thead>
     <tbody>
-      {''.join(sub_rows)}
+      {sub_rows_html}
     </tbody>
   </table>
 
@@ -1758,9 +1820,12 @@ def main() -> int:
             sys.stdout.write(f"loop-ctl doctor (mode={mode})\n")
             for name in ("workflow", "rag-harness", "agent-context", "kev-harness", "mcts-dual-system"):
                 s = payload["subsystems"][name]
-                sys.stdout.write(f"- {name} [{s['stage']}]: {s['status']}")
+                s_stage = s["stage"]
+                s_status = s["status"]
+                sys.stdout.write(f"- {name} [{s_stage}]: {s_status}")
                 if s.get("reason"):
-                    sys.stdout.write(f" ({s['reason']})")
+                    s_reason = s["reason"]
+                    sys.stdout.write(f" ({s_reason})")
                 sys.stdout.write("\n")
         return EXIT_OK
 
@@ -1803,9 +1868,12 @@ def main() -> int:
             sys.stdout.write(f"loop-ctl status (mode={mode}, as_of={as_of})\n")
             for name in ("workflow", "rag-harness", "agent-context", "kev-harness", "mcts-dual-system"):
                 s = payload["subsystems"][name]
-                sys.stdout.write(f"- {name} [{s['stage']}]: {s['status']}")
+                s_stage = s["stage"]
+                s_status = s["status"]
+                sys.stdout.write(f"- {name} [{s_stage}]: {s_status}")
                 if s.get("reason"):
-                    sys.stdout.write(f" ({s['reason']})")
+                    s_reason = s["reason"]
+                    sys.stdout.write(f" ({s_reason})")
                 sys.stdout.write("\n")
             sys.stdout.write(pending["line"] + "\n")
         return EXIT_OK
@@ -1876,4 +1944,4 @@ def sanitize_text_multiline(text: str, known_paths: Sequence[str] = ()) -> str:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-PY
+'
