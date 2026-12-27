@@ -453,6 +453,7 @@ run_repo_suite() {
   set -e
   if [ "$rc" -eq 0 ]; then
     printf '[PASS] %s :: %s (exit 0)\n' "$repo" "$suite"
+    grep -v '^[[:space:]]*$' "$log_file" | tail -n 2 | sed 's/^/  | /' || true
   else
     mkdir -p "$FAILED_LOGS_DIR"
     saved_log="${FAILED_LOGS_DIR}/suite_${repo}_${safe_suite}_$$.log"
@@ -483,17 +484,43 @@ if [ "$E2E_ONLY" -eq 0 ]; then
   run_repo_suite "ai-agent-loop" "test_docs_install_flow.sh" "$REPO_ROOT" \
     /bin/bash tests/test_docs_install_flow.sh
 
-  # 2. workflow (isolated clean clone)
+  # 2. workflow (isolated clean clone: existing run-all + Wave 1 M1/M2/M3/M4/M8 suites)
   run_repo_suite "workflow" "tests/run-all.sh" "$CLEAN_WORKFLOW_ROOT" \
     /bin/bash tests/run-all.sh
   run_repo_suite "workflow" "pre-audit.sh --fixture-only" "$CLEAN_WORKFLOW_ROOT" \
     /bin/bash teamwork-workflow/skill/scripts/pre-audit.sh --fixture-only
+  run_repo_suite "workflow" "tests/metrics/run.sh" "$CLEAN_WORKFLOW_ROOT" \
+    env PYTHONDONTWRITEBYTECODE=1 /bin/bash tests/metrics/run.sh
+  run_repo_suite "workflow" "tests/metrics/test_empty_sample_exit1.sh" "$CLEAN_WORKFLOW_ROOT" \
+    env PYTHONDONTWRITEBYTECODE=1 /bin/bash tests/metrics/test_empty_sample_exit1.sh
+  run_repo_suite "workflow" "tests/triage/run.sh" "$CLEAN_WORKFLOW_ROOT" \
+    env PYTHONDONTWRITEBYTECODE=1 /bin/bash tests/triage/run.sh
+  run_repo_suite "workflow" "tests/triage/test_no_high_risk_downgrade.sh" "$CLEAN_WORKFLOW_ROOT" \
+    env PYTHONDONTWRITEBYTECODE=1 /bin/bash tests/triage/test_no_high_risk_downgrade.sh
+  run_repo_suite "workflow" "tests/breaker/run.sh" "$CLEAN_WORKFLOW_ROOT" \
+    env PYTHONDONTWRITEBYTECODE=1 /bin/bash tests/breaker/run.sh
+  run_repo_suite "workflow" "tests/breaker/test_recommend_only.sh" "$CLEAN_WORKFLOW_ROOT" \
+    env PYTHONDONTWRITEBYTECODE=1 /bin/bash tests/breaker/test_recommend_only.sh
+  run_repo_suite "workflow" "tests/integration/triage_breaker/run.sh" "$CLEAN_WORKFLOW_ROOT" \
+    env PYTHONDONTWRITEBYTECODE=1 /bin/bash tests/integration/triage_breaker/run.sh
+  run_repo_suite "workflow" "tests/pending/run.sh" "$CLEAN_WORKFLOW_ROOT" \
+    env PYTHONDONTWRITEBYTECODE=1 /bin/bash tests/pending/run.sh
+  run_repo_suite "workflow" "tests/pending/test_four_states.sh" "$CLEAN_WORKFLOW_ROOT" \
+    env PYTHONDONTWRITEBYTECODE=1 /bin/bash tests/pending/test_four_states.sh
 
   # 3. rag-harness (isolated clean clone)
+  RAG_PY="${RAG_PYTHON:-}"
+  if [ -z "$RAG_PY" ]; then
+    if [ -x /usr/bin/python3 ]; then
+      RAG_PY="/usr/bin/python3"
+    else
+      RAG_PY="python3"
+    fi
+  fi
   run_repo_suite "rag-harness" "run_rag_all.sh" "$CLEAN_RAG_ROOT" \
     /bin/bash setup/rag-lib/tests/run_rag_all.sh
   run_repo_suite "rag-harness" "m5_m6_queue_tests" "$CLEAN_RAG_ROOT" \
-    env PYTHONDONTWRITEBYTECODE=1 python3 -B -m unittest \
+    env PYTHONDONTWRITEBYTECODE=1 "$RAG_PY" -B -m unittest \
     setup/rag-lib/tests/test_queue_readonly.py \
     setup/rag-lib/tests/test_approve_promote.py \
     setup/rag-lib/tests/test_multi_corpus_rebuild.py -v
