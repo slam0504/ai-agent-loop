@@ -1,0 +1,56 @@
+{
+  "as_of_date": "2026-12-27",
+  "default_ttl_days": 90,
+  "samples": [
+    {
+      "entry_id": "mem-real-stale-01",
+      "title": "Legacy deploy script note",
+      "subject": "deploy-checklist",
+      "body": "Run legacy deploy verification script after release tagging.",
+      "status": "active",
+      "verified_on": "2026-06-01",
+      "updated_at": "2026-06-01",
+      "supersedes": [],
+      "verification_count": 1,
+      "verified_passed": true
+    },
+    {
+      "entry_id": "mem-real-conflict-02",
+      "title": "Legacy single-corpus rebuild note",
+      "subject": "corpus-rebuild-policy",
+      "doc_id": "rul-001",
+      "body": "Rebuild overwrites non-target corpora by default.",
+      "status": "active",
+      "stance": "allow",
+      "verified_on": "2026-12-15",
+      "updated_at": "2026-12-15",
+      "supersedes": ["rul-000"],
+      "verification_count": 2,
+      "verified_passed": true
+    },
+    {
+      "entry_id": "mem-real-draft-03",
+      "title": "AST zero IO check for domain layer",
+      "subject": "domain-ast-purity",
+      "body": "Validate domain.py imports with ast.parse to guarantee zero OS or SQLite coupling.",
+      "status": "active",
+      "verified_on": "2026-12-26",
+      "updated_at": "2026-12-26",
+      "supersedes": [],
+      "verification_count": 4,
+      "verified_passed": true
+    },
+    {
+      "entry_id": "mem-real-fresh-04",
+      "title": "Single-run observation",
+      "subject": "single-run-note",
+      "body": "Observed once during local check; needs additional verification runs.",
+      "status": "active",
+      "verified_on": "2026-12-25",
+      "updated_at": "2026-12-25",
+      "supersedes": [],
+      "verification_count": 1,
+      "verified_passed": true
+    }
+  ]
+}

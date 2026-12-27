@@ -1,0 +1,7 @@
+{
+  "entries": [
+    {"entry_id": "mem-1", "stale": true, "conflict": false, "draft": false},
+    {"entry_id": "mem-2", "stale": false, "conflict": true, "draft": true},
+    {"entry_id": "mem-3", "stale": false, "conflict": false, "draft": false}
+  ]
+}
