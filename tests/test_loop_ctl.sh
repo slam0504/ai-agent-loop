@@ -589,8 +589,13 @@ for dim in snap["dimensions"]:
 PY
 pass_case "SC-06: dashboard HTML content, Night City HUD v2 tokens, snapshot JSON & unit checks verified"
 
-# Execute every terminal audit command from hud-snapshot with --no-link and assert exit 0
-SC06_CMDS=$(python3 -B - "$DASH_HTML" <<'PY'
+# Verify no-link dashboard embeds verbatim --no-link console commands whose JSON output matches snapshot
+DASH_NOLINK_HTML="${WORK_TMP}/dashboard_nolink.html"
+run_capture "${WORK_TMP}/sc06_nolink.out" "${WORK_TMP}/sc06_nolink.err" \
+  /bin/bash "$LOOP_CTL" dashboard --no-link --out "$DASH_NOLINK_HTML" --json
+assert_exit_code "SC-06: dashboard --no-link --out --json" 0 "$LAST_RC"
+
+SC06_CMDS=$(python3 -B - "$DASH_NOLINK_HTML" <<'PY'
 import json, re, sys
 html_text = open(sys.argv[1], encoding="utf-8").read()
 snap_match = re.search(
@@ -599,6 +604,7 @@ snap_match = re.search(
     re.DOTALL,
 )
 snap = json.loads(snap_match.group(1))
+assert snap["mode"] == "no-link", snap["mode"]
 seen = []
 for entry in snap.get("audit_feed", []):
     if entry.get("kind") == "cmd":
@@ -610,6 +616,7 @@ for dim in snap.get("dimensions", []):
     if cmd and cmd not in seen:
         seen.append(cmd)
 for cmd in seen:
+    assert "--no-link" in cmd, f"no-link snapshot command missing --no-link: {cmd}"
     print(cmd)
 PY
 )
@@ -622,8 +629,17 @@ while IFS= read -r raw_cmd; do
       sub_args="${raw_cmd#bash scripts/loop-ctl.sh }"
       read -r -a arg_arr <<< "$sub_args"
       run_capture "${WORK_TMP}/sc06_cmd_${SC06_CMD_IDX}.out" "${WORK_TMP}/sc06_cmd_${SC06_CMD_IDX}.err" \
-        /bin/bash "$LOOP_CTL" "${arg_arr[@]}" --no-link
-      assert_exit_code "SC-06: executable audit_cmd (${sub_args} --no-link)" 0 "$LAST_RC"
+        /bin/bash "$LOOP_CTL" "${arg_arr[@]}"
+      assert_exit_code "SC-06: verbatim audit_cmd (${sub_args})" 0 "$LAST_RC"
+      python3 -B - "${WORK_TMP}/sc06_cmd_${SC06_CMD_IDX}.out" "$sub_args" <<'PY'
+import json, sys
+out = json.loads(open(sys.argv[1], encoding="utf-8").read())
+sub_args = sys.argv[2]
+assert out["mode"] == "no-link", (sub_args, out.get("mode"))
+if sub_args.startswith("pending"):
+    pa = out["pending_approvals"]
+    assert pa["state"] == "unavailable" and pa["count"] is None, pa
+PY
       ;;
     *)
       fail_case "SC-06: audit_cmd must invoke bash scripts/loop-ctl.sh, got: ${raw_cmd}"
@@ -633,7 +649,7 @@ done <<EOF
 ${SC06_CMDS}
 EOF
 if [ "$SC06_CMD_IDX" -ge 3 ]; then
-  pass_case "SC-06: all ${SC06_CMD_IDX} unique hud-snapshot terminal commands executed exit 0"
+  pass_case "SC-06: all ${SC06_CMD_IDX} verbatim no-link hud-snapshot commands executed exit 0 and matched snapshot"
 else
   fail_case "SC-06: expected at least 3 unique terminal commands in hud-snapshot, got ${SC06_CMD_IDX}"
 fi

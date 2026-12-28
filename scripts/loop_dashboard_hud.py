@@ -383,8 +383,10 @@ def _normalize_dimensions(
     subsystems: Mapping[str, Mapping[str, Any]],
     pending: Mapping[str, Any],
     as_of: str,
+    mode: str = "linked",
 ) -> List[Dict[str, Any]]:
     matched = _match_raw_dimensions(payload.get("dimensions"))
+    mode_flag = " --no-link" if mode.strip().lower() in ("no-link", "standalone", "offline") else ""
     wf = subsystems["workflow"]
     rag = subsystems["rag-harness"]
     ac = subsystems["agent-context"]
@@ -441,7 +443,7 @@ def _normalize_dimensions(
                 if b["tone"] != "ok"
             ]
             micro: Dict[str, Any] = {"kind": "circuit_breakers", "breakers": breakers}
-            audit_cmd = "bash scripts/loop-ctl.sh doctor --json"
+            audit_cmd = f"bash scripts/loop-ctl.sh doctor{mode_flag} --json"
             audit_logs = [
                 f"workflow[{wf['status']}]: triage={caps['triage']} breaker={caps['circuit_breaker']} gate={caps['state_gate']}",
                 f"workflow.dispatch: stage={stage} reason={wf['reason']}",
@@ -483,7 +485,7 @@ def _normalize_dimensions(
                 "pending_label": p_val,
                 "sync_mode": pending["source"],
             }
-            audit_cmd = "bash scripts/loop-ctl.sh status --json"
+            audit_cmd = f"bash scripts/loop-ctl.sh status{mode_flag} --json"
             audit_logs = [
                 f"rag-harness[{rag['status']}]: {pending['line']}",
                 f"agent-context[{ac['status']}]: lifecycle={ac['memory_lifecycle']}",
@@ -519,7 +521,7 @@ def _normalize_dimensions(
                 "l1_enabled": l1_val,
                 "private_dir": priv_val,
             }
-            audit_cmd = "bash scripts/loop-ctl.sh doctor --json"
+            audit_cmd = f"bash scripts/loop-ctl.sh doctor{mode_flag} --json"
             audit_logs = [
                 f"kev-harness[{kevh['status']}]: l1_enabled={l1_val} private_dir={priv_val}",
                 "kev-harness.mode: To-Be/Shadow dormant pulse active",
@@ -564,7 +566,7 @@ def _normalize_dimensions(
                 "conflicts_text": conf_txt,
                 "pending_text": pending["ticker_count_label"],
             }
-            audit_cmd = "bash scripts/loop-ctl.sh pending --json"
+            audit_cmd = f"bash scripts/loop-ctl.sh pending{mode_flag} --json"
             audit_logs = [
                 f"agent-context[{ac['status']}]: stale={stale_txt} conflicts={conf_txt} total={total_txt}",
                 f"rag-harness.queue: {pending['line']}",
@@ -588,7 +590,7 @@ def _normalize_dimensions(
                 "status": mcts["status"],
                 "engine": "L2 MCTS + sleep distillation",
             }
-            audit_cmd = "bash scripts/loop-ctl.sh status --json"
+            audit_cmd = f"bash scripts/loop-ctl.sh status{mode_flag} --json"
             audit_logs = [
                 f"mcts-dual-system[{mcts['status']}]: L2 MCTS + sleep distillation",
                 f"mcts-dual-system.detail: reason={mcts['reason']}",
@@ -628,7 +630,7 @@ def build_hud_view_model(payload: Mapping[str, Any]) -> Dict[str, Any]:
     as_of = _safe_str(payload.get("as_of"), "UNKNOWN")
     pending = _normalize_pending(payload)
     subsystems = _normalize_subsystems(payload)
-    dimensions = _normalize_dimensions(payload, subsystems, pending, as_of)
+    dimensions = _normalize_dimensions(payload, subsystems, pending, as_of, mode)
 
     audit_feed: List[Dict[str, str]] = []
     for dim in dimensions:
