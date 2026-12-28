@@ -207,7 +207,11 @@ python -m mcts_engine calibrate --observations .private/observations.jsonl --lab
 | **[日常開發循環實戰手冊](docs/daily-loop.md)** | 依階段實作一個完整任務：Explorer → Planner → BDD／Worktree／Builder → Auditor／Reviewer → 知識與記憶雙回流 | 裝好之後，準備實際跑第一輪開發循環 |
 | **[健康檢查、排錯與安全卸載](docs/troubleshooting.md)** | 統一退出碼對照（`0/1/2/3/4/5/64`）、常見錯誤與解法、安全卸載 3 步驟與殘留清理 | 遇到報錯、環境異常或需要移除整套工具 |
 
-日常懷疑索引過期或想執行唯讀控制面、四態待審浮出、單頁 HTML 儀表板或跨倉離線驗收時，可使用 [`scripts/loop-ctl.sh`](scripts/loop-ctl.sh) 與 `tests/` 自動化測試套件：
+日常懷疑索引過期或想執行唯讀控制面、四態待審浮出、互動式離線認知儀表板或跨倉離線驗收時，可使用 [`scripts/loop-ctl.sh`](scripts/loop-ctl.sh)（搭配純標準庫渲染模組 [`scripts/loop_dashboard_hud.py`](scripts/loop_dashboard_hud.py)）與 `tests/` 自動化測試套件。
+
+執行 `bash scripts/loop-ctl.sh dashboard --out .scratch/dash.html --json` 會產出零外部 CDN、單檔自包含的 **Cyberpunk Neural Cognitive HUD** 離線儀表板（含五維度互動 SVG 神經拓撲、5 組微視覺化、右側診斷抽屜與 150ms 亂碼解碼、`ALL / AS-IS ACTIVE / SHADOW SIM` 切換器、右下唯讀終端機與底部 Pending RAG Approvals 警戒列；支援 `prefers-reduced-motion` 與嚴格 XSS／本機路徑遮蔽）：
+
+![ai-agent-loop 離線賽博龐克神經認知儀表板（Cyberpunk Neural Cognitive HUD）](assets/dashboard-hud.png)
 
 ```bash
 # 1. 統一唯讀總控：status / doctor / pending / dashboard（支援 --no-link、--json、--out）
@@ -261,14 +265,16 @@ python3 ~/dev/rag-harness/setup/rag-lib/teamwork/tw_adapter.py explorer \
 ```text
 ai-agent-loop/
 ├── assets/
-│   └── architecture.png
+│   ├── architecture.png
+│   └── dashboard-hud.png
 ├── docs/
 │   ├── architecture.md
 │   ├── daily-loop.md
 │   ├── installation.md
 │   └── troubleshooting.md
 ├── scripts/
-│   └── loop-ctl.sh
+│   ├── loop-ctl.sh
+│   └── loop_dashboard_hud.py
 ├── tests/
 │   ├── e2e/
 │   │   └── run.sh
