@@ -401,7 +401,7 @@ PY
 pass_case "SC-05b: all missing graceful degradation verified"
 
 # ============================================================================
-# SC-06: Offline single-page HTML dashboard (zero http/https, zero /Users/)
+# SC-06: Offline single-page Cyberpunk Neural HUD v2 (zero external assets, zero /Users/)
 # ============================================================================
 DASH_HTML="${WORK_TMP}/dashboard.html"
 MOCK_PENDING_MODE="count" run_capture \
@@ -425,8 +425,9 @@ else
   pass_case "SC-06: dashboard HTML has zero http(s):// external resources"
 fi
 
-python3 -B - "$DASH_HTML" "${WORK_TMP}/sc06_dash.out" <<'PY'
-import json, re, sys
+python3 -B - "$DASH_HTML" "${WORK_TMP}/sc06_dash.out" "${REPO_ROOT}/scripts/loop_dashboard_hud.py" <<'PY'
+import importlib.util, json, re, sys
+
 html_text = open(sys.argv[1], encoding="utf-8").read()
 for token in (
     "<!DOCTYPE html>",
@@ -445,11 +446,13 @@ for token in (
     "#00f0ff",
     "#ff2a85",
     "#fcee0a",
-    # HUD effects
+    # HUD effects & SVG topology
     "clip-path",
     "repeating-linear-gradient",
     "box-shadow",
     "text-shadow",
+    '<pattern id="shadow-hatch"',
+    "<svg",
     # Offline cyber font stack
     "Michroma",
     "Orbitron",
@@ -461,8 +464,16 @@ for token in (
     "SYS://01",
     "QUEUE://02",
     "NODES://03",
+    "X:042 Y:118",
+    "MEM_ALLOC // 0x7F",
 ):
     assert token in html_text, f"missing {token} in HTML"
+
+# Verify scanlines and vignette both enforce pointer-events: none
+for overlay_cls in ("scanlines", "vignette"):
+    m_ov = re.search(rf"\.{overlay_cls}\s*\{{([^}}]*)\}}", html_text, re.DOTALL)
+    assert m_ov is not None, f"missing .{overlay_cls} CSS rule"
+    assert "pointer-events: none" in m_ov.group(1), f".{overlay_cls} missing pointer-events: none"
 
 reduced_start = re.search(r"@media\s*\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)\s*\{", html_text)
 assert reduced_start is not None, "missing @media (prefers-reduced-motion: reduce) block"
@@ -480,20 +491,102 @@ for idx in range(reduced_start.end() - 1, len(html_text)):
 assert block_end is not None, "unclosed @media (prefers-reduced-motion: reduce) block"
 reduced_block = html_text[reduced_start.end():block_end]
 assert "animation: none" in reduced_block, "missing animation: none inside prefers-reduced-motion block"
+assert "transition: none" in reduced_block, "missing transition: none inside prefers-reduced-motion block"
 
 lower_html = html_text.lower()
-for forbidden in ("<link", "@import", "<script", "url(http", "http://", "https://"):
+assert lower_html.count("<script") == 2, f"expected exactly 2 <script blocks, got {lower_html.count('<script')}"
+for forbidden in ("<link", "@import", "<script src", "url(http", "http://", "https://", "eval(", "new function"):
     assert forbidden not in lower_html, f"forbidden external/injection token found: {forbidden}"
+
+snap_match = re.search(
+    r'<script\s+id="hud-snapshot"\s+type="application/json">(.*?)</script>',
+    html_text,
+    re.DOTALL,
+)
+assert snap_match is not None, "missing <script id='hud-snapshot' type='application/json'> block"
+snap = json.loads(snap_match.group(1))
+for key in ("mode", "as_of", "subsystems", "pending", "dimensions"):
+    assert key in snap, f"missing {key} in hud-snapshot JSON"
 
 payload = json.load(open(sys.argv[2], encoding="utf-8"))
 assert payload["schema"] == "loop-dashboard/1"
 assert payload["written"] is True
 assert payload["out_name"] == "dashboard.html"
 assert len(payload["dimensions"]) == 5
-PY
-pass_case "SC-06: dashboard HTML content, Night City HUD tokens & JSON verified"
 
-# SC-06b: XSS escaping test (CLI end-to-end + _render_dashboard_html direct unit check)
+# Direct unit checks on loop_dashboard_hud.render_neural_hud_html
+spec = importlib.util.spec_from_file_location("loop_dashboard_hud", sys.argv[3])
+assert spec is not None and spec.loader is not None
+hud_mod = importlib.util.module_from_spec(spec)
+sys.modules["loop_dashboard_hud"] = hud_mod
+spec.loader.exec_module(hud_mod)
+
+def _mk_payload(stale_count, pending_state, pending_count):
+    subs = {
+        "workflow": {"stage": "As-Is", "status": "available", "available": True, "reason": None, "capabilities": {}},
+        "rag-harness": {"stage": "As-Is", "status": "available", "available": True, "reason": None, "pending_state": pending_state, "pending_count": pending_count},
+        "agent-context": {"stage": "As-Is", "status": "available", "available": True, "reason": None, "memory_lifecycle": "available", "stale_count": stale_count, "conflict_count": 0, "draft_candidate_count": 0, "total_entries": 10},
+        "kev-harness": {"stage": "To-Be/Shadow", "status": "shadow", "available": True, "reason": "shadow_ready", "l1_enabled": False, "private_dir_mode": "UNSET"},
+        "mcts-dual-system": {"stage": "To-Be/Shadow", "status": "shadow", "available": True, "reason": "shadow_ready"},
+    }
+    return {
+        "mode": "linked",
+        "as_of": "2026-12-27",
+        "subsystems": subs,
+        "pending": {
+            "state": pending_state,
+            "count": pending_count,
+            "reason": "probe_unavailable" if pending_state == "unknown" else "",
+            "line": f"Pending RAG Approvals: {pending_count if pending_count is not None else pending_state}",
+            "source": "mock",
+        },
+        "dimensions": [
+            {"id": "perception", "zh": "感受", "en": "Perception & Routing", "repo": "workflow", "stage": "As-Is", "status": "available", "summary": "ok"},
+            {"id": "memory", "zh": "記憶", "en": "Dual-Layer Memory", "repo": "rag-harness + agent-context", "stage": "As-Is", "status": "available", "summary": "ok"},
+            {"id": "reflection", "zh": "反射", "en": "System 1 Intuition", "repo": "kev-harness", "stage": "To-Be/Shadow", "status": "shadow", "summary": "shadow"},
+            {"id": "experience", "zh": "經驗", "en": "Lifecycle & Approvals", "repo": "agent-context + rag-harness", "stage": "As-Is", "status": "available", "summary": f"stale={stale_count}"},
+            {"id": "learning", "zh": "學習", "en": "System 2 MCTS & Distillation", "repo": "mcts-dual-system", "stage": "To-Be/Shadow", "status": "shadow", "summary": "shadow"},
+        ],
+    }
+
+# Exact 6 amber stale segments when stale_count == 6
+stale6_html = hud_mod.render_neural_hud_html(_mk_payload(6, "zero", 0))
+stale_segs = stale6_html.count('data-seg="stale"')
+assert stale_segs == 6, f"expected 6 data-seg='stale' segments, got {stale_segs}"
+assert "/Users/" not in stale6_html and "/home/" not in stale6_html, "host path leaked in direct HUD render"
+
+# 3-state pending ticker checks: zero -> NOMINAL, count=2 -> ALERT, unknown -> UNKNOWN (never faked as 0)
+zero_html = hud_mod.render_neural_hud_html(_mk_payload(0, "zero", 0))
+assert "STATUS: NOMINAL" in zero_html and "ticker-nominal" in zero_html, "zero state must show NOMINAL"
+
+alert_html = hud_mod.render_neural_hud_html(_mk_payload(0, "count", 2))
+assert "ALERT: 2 PENDING APPROVAL(S)" in alert_html and "ticker-alert" in alert_html, "count=2 state must show ALERT"
+
+unk_html = hud_mod.render_neural_hud_html(_mk_payload(None, "unknown", None))
+assert "STATUS: UNKNOWN" in unk_html and "ticker-unknown" in unk_html, "unknown state must show UNKNOWN"
+assert "STATUS: NOMINAL" not in unk_html, "unknown state must not fake NOMINAL"
+assert "PENDING RAG APPROVALS: [ <strong>UNKNOWN</strong> ]" in unk_html, "unknown ticker count must display UNKNOWN, not 0"
+PY
+pass_case "SC-06: dashboard HTML content, Night City HUD v2 tokens, snapshot JSON & unit checks verified"
+
+if command -v node >/dev/null 2>&1; then
+  if python3 -B - "$DASH_HTML" <<'PY' | node --check -
+import re, sys
+html_text = open(sys.argv[1], encoding="utf-8").read()
+scripts = re.findall(r"<script([^>]*)>(.*?)</script>", html_text, re.DOTALL)
+assert len(scripts) == 2, f"expected 2 <script> tags, got {len(scripts)}"
+sys.stdout.write(scripts[1][1])
+PY
+  then
+    pass_case "SC-06: inline ES6 script syntax verified via node --check -"
+  else
+    fail_case "SC-06: inline ES6 script failed node --check -"
+  fi
+else
+  printf '[SKIP] SC-06: node not installed; skipped inline ES6 syntax check\n'
+fi
+
+# SC-06b: XSS escaping test (CLI end-to-end + loop_dashboard_hud.render_neural_hud_html direct unit check)
 XSS_WF="${WORK_TMP}/xss_mock_wf"
 mkdir -p "${XSS_WF}/teamwork-workflow/skill/scripts" "${XSS_WF}/lib"
 cat > "${XSS_WF}/teamwork-workflow/skill/scripts/l0-triage.py" <<'PY'
@@ -511,7 +604,7 @@ exit 0
 SH
 cat > "${XSS_WF}/teamwork-workflow/skill/scripts/pre-audit-pending.sh" <<'SH'
 #!/usr/bin/env bash
-printf '{"gate":"pending-surface","ok":true,"state":"unknown","pending_count":null,"reason":"<script>alert(1)</script>","line":"<script>alert(1)</script>"}\n'
+printf '{"gate":"pending-surface","ok":true,"state":"unknown","pending_count":null,"reason":"</script><script>alert(1)</script>","line":"</script><script>alert(1)</script>"}\n'
 exit 0
 SH
 chmod +x "${XSS_WF}/lib/wf-dispatch.sh" "${XSS_WF}/teamwork-workflow/skill/scripts/pre-audit-pending.sh"
@@ -528,27 +621,24 @@ run_capture "${WORK_TMP}/sc06_xss.out" "${WORK_TMP}/sc06_xss.err" \
   --mcts-root "$MOCK_MCTS" \
   --as-of 2026-12-27
 assert_exit_code "SC-06b: dashboard XSS mock CLI" 0 "$LAST_RC"
+assert_no_host_path_leak "SC-06b: dashboard XSS HTML" "$XSS_HTML"
 
-python3 -B - "$LOOP_CTL" "$XSS_HTML" <<'PY'
-import ast, sys
+python3 -B - "${REPO_ROOT}/scripts/loop_dashboard_hud.py" "$XSS_HTML" <<'PY'
+import importlib.util, json, re, sys
 
-loop_ctl_text = open(sys.argv[1], encoding="utf-8").read()
 xss_cli_html = open(sys.argv[2], encoding="utf-8").read()
-assert "<script" not in xss_cli_html.lower(), "raw <script> leaked in CLI dashboard HTML"
+assert xss_cli_html.lower().count("<script") == 2, (
+    f"CLI dashboard HTML script tag count != 2: {xss_cli_html.lower().count('<script')}"
+)
+assert "alert(1)</script>" not in xss_cli_html.lower(), "unescaped alert(1)</script> leaked in CLI dashboard HTML"
 
-marker = '"$PY_BIN" -B -c \'\n'
-start = loop_ctl_text.rindex(marker) + len(marker)
-end = loop_ctl_text.rindex("\n'")
-py_src = loop_ctl_text[start:end]
-tree = ast.parse(py_src)
-tree.body = [
-    node for node in tree.body
-    if not (isinstance(node, ast.If) and isinstance(node.test, ast.Compare))
-]
-ns = {}
-exec(compile(tree, sys.argv[1], "exec"), ns)
+spec = importlib.util.spec_from_file_location("loop_dashboard_hud", sys.argv[1])
+assert spec is not None and spec.loader is not None
+hud_mod = importlib.util.module_from_spec(spec)
+sys.modules["loop_dashboard_hud"] = hud_mod
+spec.loader.exec_module(hud_mod)
 
-xss_payload = "<script>alert(1)</script>"
+xss_payload = "</script><script>alert(1)</script>"
 subs = {
     name: {"stage": "As-Is", "status": "unknown", "reason": xss_payload}
     for name in ("workflow", "rag-harness", "agent-context", "kev-harness", "mcts-dual-system")
@@ -571,15 +661,31 @@ dims = [
         "summary": xss_payload,
     }
 ]
-rendered = ns["_render_dashboard_html"](
-    mode=xss_payload,
-    as_of=xss_payload,
-    subsystems=subs,
-    pending=pending,
-    dimensions=dims,
+rendered = hud_mod.render_neural_hud_html(
+    {
+        "mode": xss_payload,
+        "as_of": xss_payload,
+        "subsystems": subs,
+        "pending": pending,
+        "dimensions": dims,
+    }
 )
-assert "&lt;script&gt;alert(1)&lt;/script&gt;" in rendered, "escaped &lt;script&gt; missing from _render_dashboard_html output"
-assert "<script" not in rendered.lower(), "raw <script> found in _render_dashboard_html output"
+assert rendered.lower().count("<script") == 2, (
+    f"expected exactly 2 <script> blocks in XSS render, got {rendered.lower().count('<script')}"
+)
+assert "alert(1)</script>" not in rendered.lower(), "unescaped alert(1)</script> found in render_neural_hud_html output"
+assert "&lt;/script&gt;&lt;script&gt;alert(1)&lt;/script&gt;" in rendered, (
+    "escaped &lt;/script&gt;&lt;script&gt;alert(1)&lt;/script&gt; missing from static HTML"
+)
+assert "&lt;script&gt;" in rendered, "escaped &lt;script&gt; missing from static HTML"
+snap_match = re.search(
+    r'<script\s+id="hud-snapshot"\s+type="application/json">(.*?)</script>',
+    rendered,
+    re.DOTALL,
+)
+assert snap_match is not None, "hud-snapshot script block broken by XSS payload"
+snap = json.loads(snap_match.group(1))
+assert snap["mode"] == xss_payload, "escaped JSON snapshot did not preserve payload cleanly"
 PY
 pass_case "SC-06b: dashboard XSS escaping verified"
 
