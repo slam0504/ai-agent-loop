@@ -1,0 +1,9 @@
+{
+  "sequence_id": "M14-E2E-BRK-01",
+  "allowed_files": ["tests/e2e/**"],
+  "events": [
+    {"outcome": "failure", "changed_files": ["tests/e2e/sample.py"]},
+    {"outcome": "failure", "changed_files": ["tests/e2e/sample.py"]},
+    {"outcome": "failure", "changed_files": ["tests/e2e/sample.py"]}
+  ]
+}

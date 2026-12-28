@@ -1,0 +1,40 @@
+{
+  "as_of_date": "2026-12-28",
+  "default_ttl_days": 90,
+  "samples": [
+    {
+      "entry_id": "e2e-mem-stale-01",
+      "title": "Expired local cache heuristic",
+      "subject": "cache-ttl-policy",
+      "body": "Old local note verified more than 90 days ago.",
+      "status": "active",
+      "verified_on": "2026-06-01",
+      "updated_at": "2026-06-01",
+      "verification_count": 1,
+      "verified_passed": true
+    },
+    {
+      "entry_id": "e2e-mem-conflict-01",
+      "title": "Superseded routing guideline",
+      "subject": "routing-policy",
+      "doc_id": "e2e-ruling-old-001",
+      "body": "Legacy guideline superseded by formal approved RAG ruling.",
+      "status": "active",
+      "verified_on": "2026-12-20",
+      "updated_at": "2026-12-20",
+      "verification_count": 1,
+      "verified_passed": true
+    },
+    {
+      "entry_id": "e2e-mem-draft-01",
+      "title": "Verified offline fixture isolation rule",
+      "subject": "offline-fixture-isolation",
+      "body": "All cross-repo E2E tests must isolate temporary state under scratch directories and never touch real user databases.",
+      "status": "active",
+      "verified_on": "2026-12-25",
+      "updated_at": "2026-12-25",
+      "verification_count": 3,
+      "verified_passed": true
+    }
+  ]
+}

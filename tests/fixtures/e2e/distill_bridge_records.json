@@ -1,0 +1,46 @@
+[
+  {
+    "sample_id": "m14-bridge-001",
+    "group_id": "grp-alpha",
+    "node_id": "WF-01",
+    "task_type": "choice",
+    "input_prompt": "Select routing tier for isolated documentation update.",
+    "target_action": "select_action_a",
+    "target_probability": 0.91,
+    "shadow_only": true,
+    "source_trajectory_id": "traj-alpha-01"
+  },
+  {
+    "sample_id": "m14-bridge-002",
+    "group_id": "grp-beta",
+    "node_id": "WF-03",
+    "task_type": "noul",
+    "input_prompt": "Evaluate viability of schema validation branch.",
+    "target_action": "select_action_b",
+    "target_probability": 0.87,
+    "shadow_only": true,
+    "source_trajectory_id": "traj-beta-01"
+  },
+  {
+    "sample_id": "m14-bridge-003",
+    "group_id": "grp-gamma",
+    "node_id": "WF-08",
+    "task_type": "noul",
+    "input_prompt": "Check pending approval queue surfacing integrity.",
+    "target_action": "select_action_c",
+    "target_probability": 0.88,
+    "shadow_only": true,
+    "source_trajectory_id": "traj-gamma-01"
+  },
+  {
+    "sample_id": "m14-bridge-004",
+    "group_id": "grp-delta",
+    "node_id": "WF-15",
+    "task_type": "choice",
+    "input_prompt": "Choose candidate verification order for release readiness.",
+    "target_action": "select_action_d",
+    "target_probability": 0.93,
+    "shadow_only": true,
+    "source_trajectory_id": "traj-delta-01"
+  }
+]
