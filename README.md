@@ -6,13 +6,14 @@
 
 ## 功能
 
-- [x] 串接五專案類人腦認知分工（`workflow`、`rag-harness`、`agent-context-mcp-server` 已上線；`kev-harness`、`mcts-dual-system` 目前屬整合中／Shadow 階段），形成可離線驗證的開發循環
+- [x] 串接五專案類人腦認知分工（Wave 1：`workflow`、`rag-harness`、`agent-context-mcp-server` 與統一唯讀總控 `scripts/loop-ctl.sh` 已上線；Wave 2：`kev-harness`、`mcts-dual-system` 離線學習與切分管線已落地，線上 L1 流量仍鎖定於 Shadow 階段）
 - [x] 提供 Explorer、Planner、Builder、Auditor／Reviewer 與 Sentinel 五角色對齊的唯讀知識檢索契約
 - [x] 強制透過獨立唯讀行程或獨立子任務執行規劃與審計，防止同對話自我審查
-- [x] 整合 BDD 紅燈規格追溯與 Git Worktree 隔離開發，在合併前執行 L0 確定性閘門檢查
-- [x] 支援開發結案後的雙層回饋閉環，將正式規範回流至團隊知識庫並將工作脈絡同步至本機索引
+- [x] 整合 BDD 紅燈規格追溯與 Git Worktree 隔離開發，在合併前執行 L0 確定性閘門檢查（含 `l0-triage.py` 動態分流與 `l0-circuit-breaker.py` 3 次連敗唯讀熔斷建議）
+- [x] 支援開發結案後的雙層回饋閉環：外圈經 `rag_queue.py`（`list|show|approve --confirm|reject|repair-index`）人工核准並原子重建多語料索引，內圈經 `memory_lifecycle.cli` 唯讀偵測過期／衝突並萃取 `W001`–`W008` 草稿候選
 - [x] 內建 Antigravity（AGY）、Claude Code 與 Codex 三種 Agent 適配，支援 3-Agent、2-Agent 與 1-Agent 配置並可透過 `agents.d/` 擴充
-- [ ] 整合選用的本地輕量推論旁路評測與雙系統蒸餾（`kev-harness`、`mcts-dual-system` 目前屬整合中／Shadow 階段）：支援離線評測、ECE 校準／棄權門檻、`sandbox-exec` + `lsof` 零外聯沙盒、L0／L1／L2 紅線守門（`assert_l1`）、`shadow_only: true` 旁路觀測、公開／私密本地掛載、秒級回滾，以及外層 MCTS 多步推演與睡眠蒸餾閉環
+- [x] 整合統一唯讀控制面與離線認知儀表板 [`scripts/loop-ctl.sh`](scripts/loop-ctl.sh)（`status|doctor|pending|dashboard`、`--no-link`、`--json`、`--out .scratch/dash.html`）與 `pre-audit-pending.sh` 非阻擋四態浮出（`N | 0 | unavailable | unknown (<reason>)`）
+- [ ] 線上開放 L1 快直覺正式流量（Wave 2 離線鏈路已於 M11–M14 落地：`--save-shadow-observations` -> `.private/`、`export_kevh.py` 蒸餾橋接與 `bridge_import.py` 零洩漏切分；線上流量仍受 `shadow_only: true`、`assert_l1()`（僅限 `WF-01/03/08/12/15`）、`KevhRedlineGuard` 與 `ECE <= 0.05` 校準門檻鎖定）
 
 五專案角色分工與人腦認知對照如下（As-Is／To-Be 實況與紅線細節見 [docs/architecture.md](docs/architecture.md)）：
 
@@ -35,7 +36,17 @@
 3. **做完獨立把關（唯讀＋L0 閘門）**：`wf-dispatch.sh` 強制隔離獨立 Auditor／Reviewer，同時依序注入 RAG 與 AC 唯讀指引，由 `l0-audit-gates.py` 確認 `[ac:...]` 皆已登記、無 `SOURCE_HASH_MISMATCH`、無未授權寫回。
 4. **結案雙層回流（複利循環）**：外圈由 `sentinel` 檢查 `W001`–`W008` 並經人工核准後重建 `rag.py index`；內圈由 Claude Hooks 或 `agent-context reconcile` 更新本機 `index.db`。
 
-此外，選用的 `kev-harness` 旁路層會透過 `assert_l1` 鎖定 L0／L2 紅線（嚴禁下放高風險與深度推理節點），並在 `sandbox-exec` + `lsof` 零外聯沙盒下以唯讀方式對齊 `workflow` L1 節點（`WF-*`）與 `rag-harness` 契約；通過 ECE 校準與 GO／NO-GO 閘門後，僅以 `shadow_only: true` 旁路觀測 L1 節點、低信心自動棄權退回 L2，且隨時可透過 `KEVH_L1_ENABLED=0` 於 5 分鐘內即時回滾。當遇到 L2 複雜規劃（如 `WF-09`）時，則交由 `mcts-dual-system`（前額葉 System 2）執行外層 MCTS 多步推演，再透過離線睡眠蒸餾反哺 System 1。
+此外，選用的 `kev-harness` 旁路層會透過 `assert_l1()` 與 `KevhRedlineGuard`（整合測試帶 `--require-kevh`）鎖定 L0／L2 紅線，將 L1 限制於 `WF-01/03/08/12/15` 且嚴禁下放 L0 確定性閘門；在 `sandbox-exec` + `lsof` 零外聯沙盒下通過 `ECE <= 0.05` 與 `abstain_rate <= 0.35` 門檻後，僅以 `shadow_only: true` 旁路觀測並可透過 `KEVH_L1_ENABLED=0` 即時回滾。當遇到 L2 複雜規劃（如 `WF-09`）時，則交由 `mcts-dual-system`（前額葉 System 2）執行外層 MCTS 多步推演，透過 `--save-shadow-observations`（經 `overlay.require_private_dir(..., strict=True)` 寫入 `.private/`）、`export_kevh.py` 與 `kev-harness` 的 `bridge_import.py` 完成離線蒸餾與零洩漏切分閉環（線上 L1 流量仍維持鎖定，未開放正式流量）。
+
+### Wave 1 / Wave 2 五維度認知能力與 12 項反退化門檻
+
+- **Wave 1（M1–M10，已上線）**：
+  - **感受（Sensation / Salience / Pain）**：`l0-triage.py` 動態風險分流（`triage_misroute_rate <= 0.1`、`triage_high_risk_downgrade_max == 0`，非法降級 exit `2`）與 `l0-circuit-breaker.py` 連續 `3` 次失敗痛覺熔斷（exit `1`、寫 trace 至 `.scratch/`、只建議不自動中止、`circuit_breaker_false_positive_rate <= 0.05`）。
+  - **經驗（Experience）**：`rag_queue.py list|show|approve --confirm|reject|repair-index`（`approval_queue_surface_rate == 1.0`；核准後進入 `promoted_index_pending`，需經 manifest／`--corpora-config` 原子重建維持 `multi_corpus_rebuild_integrity == 1.0`）與 `pre-audit-pending.sh` 非阻擋四態浮出（`N | 0 | unavailable | unknown (<reason>)`）。
+  - **記憶（Memory）**：`agent-context` `memory_lifecycle.cli` 唯讀過期／衝突偵測（`stale_conflict_detection_recall >= 0.9`）與 `W001`–`W008` 草稿候選（`draft_candidate_valid_rate >= 0.9`），唯讀期零寫回且鎖定 `auto_hint.mode: "off"`。
+- **Wave 2（M11–M14，離線管線落地、線上 L1 鎖定）**：
+  - **反射（Reflex）**：`ece_calibrated <= 0.05`、`abstain_rate <= 0.35`、`system1_calls_after_rollback == 0`（僅限 `WF-01/03/08/12/15`，`shadow_only: true`）。
+  - **學習（Learning）**：`shadow_obs_persistence_rate == 1.0`（分母為有效 `Choice` 觀測列）、`distill_bridge_schema_pass_rate == 1.0`、`split_zero_leakage == true`。所有 12 項指標遇空樣本或分母為 `0` 一律 **fail-closed（exit `1`）**，完整定義與退出碼契約（`0/1/2/3/4/64`）見 [docs/architecture.md](docs/architecture.md)。
 
 ## 使用技術
 
@@ -196,9 +207,24 @@ python -m mcts_engine calibrate --observations .private/observations.jsonl --lab
 | **[日常開發循環實戰手冊](docs/daily-loop.md)** | 依階段實作一個完整任務：Explorer → Planner → BDD／Worktree／Builder → Auditor／Reviewer → 知識與記憶雙回流 | 裝好之後，準備實際跑第一輪開發循環 |
 | **[健康檢查、排錯與安全卸載](docs/troubleshooting.md)** | 統一退出碼對照（`0/1/2/3/4/5/64`）、常見錯誤與解法、安全卸載 3 步驟與殘留清理 | 遇到報錯、環境異常或需要移除整套工具 |
 
-日常懷疑索引過期或想執行唯讀煙霧測試時，可執行以下健康檢查與兩層唯讀查詢指令：
+日常懷疑索引過期或想執行唯讀控制面、四態待審浮出、單頁 HTML 儀表板或跨倉離線驗收時，可使用 [`scripts/loop-ctl.sh`](scripts/loop-ctl.sh) 與 `tests/` 自動化測試套件：
 
 ```bash
+# 1. 統一唯讀總控：status / doctor / pending / dashboard（支援 --no-link、--json、--out）
+bash scripts/loop-ctl.sh status --json
+bash scripts/loop-ctl.sh doctor --no-link --json
+bash scripts/loop-ctl.sh pending --json
+bash scripts/loop-ctl.sh dashboard --out .scratch/dash.html --json
+
+# 2. Wave 1 與 Wave 2 離線驗收測試（ai-agent-loop 根目錄）
+bash tests/test_docs_architecture_contract.sh && bash tests/test_docs_install_flow.sh
+bash tests/test_loop_ctl.sh
+bash tests/test_redline_invariants.sh
+bash tests/test_wave1_integration.sh
+bash tests/e2e/run.sh
+bash tests/test_threshold_sync.sh
+
+# 3. 兩層知識唯讀煙霧測試
 /bin/bash ~/dev/workflow/install.sh --status
 python3 ~/dev/rag-harness/setup/rag-lib/teamwork/tw_adapter.py explorer \
   --db "$HOME/.local/share/rag-harness/rag.sqlite" \
@@ -241,6 +267,18 @@ ai-agent-loop/
 │   ├── daily-loop.md
 │   ├── installation.md
 │   └── troubleshooting.md
+├── scripts/
+│   └── loop-ctl.sh
+├── tests/
+│   ├── e2e/
+│   │   └── run.sh
+│   ├── fixtures/
+│   ├── test_docs_architecture_contract.sh
+│   ├── test_docs_install_flow.sh
+│   ├── test_loop_ctl.sh
+│   ├── test_redline_invariants.sh
+│   ├── test_threshold_sync.sh
+│   └── test_wave1_integration.sh
 ├── LICENSE
 └── README.md
 ```
