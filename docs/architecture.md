@@ -218,9 +218,9 @@ flowchart LR
 
 跨倉認知機制採用 `workflow/teamwork-workflow/skill/config/thresholds.json` 與 `benchmark-contract.md` 作為單一基準契約，並由 `runner.py --metric <name> --fixture <path> [--thresholds <path>]` 執行離線驗收：
 
-- **空樣本與類別下限 fail-closed**：全域鎖定 `min_samples_per_class == 1`；當輸入 `samples` 為空或任一公式**分母 = 0** 時，一律 **fail-closed 回傳 exit `1`**，禁止回報偽 100% 或偽 `0`。
-- **不可放寬的高風險紅線**：`triage_high_risk_downgrade_max == 0` 與 `circuit_breaker_consecutive_failures == 3`；若試圖透過 `--thresholds` 放寬 `triage_high_risk_downgrade_max != 0`，立即以 exit `2` 拒絕。
-- **跨倉同步驗證**：`tests/test_threshold_sync.sh` 驗證 `workflow`、`rag-harness`、`agent-context-mcp-server`、`kev-harness`、`mcts-dual-system` 與本儲存庫間的 12 項門檻與 5 個 L1 節點清單完全一致。
+- **空樣本與類別下限 fail-closed**：預設基準為 `min_samples_per_class = 1`（`domain.py` 允許覆寫為任一 `>= 1` 的正整數）；當輸入 `samples` 為空或任一公式**分母 = 0** 時，一律 **fail-closed 回傳 exit `1`**，禁止回報偽 100% 或偽 `0`。
+- **預設門檻與不可放寬紅線**：連續失敗熔斷預設門檻與跨倉同步基準為 `circuit_breaker_consecutive_failures = 3`（`l0-circuit-breaker.py` 允許覆寫為任一 `>= 1` 的正整數）；高風險降級上限 `triage_high_risk_downgrade_max == 0` 則為**強制鎖定紅線**，若試圖透過 `--thresholds` 放寬為非 `0`，立即以 exit `2` 拒絕。
+- **跨倉同步驗證**：`tests/test_threshold_sync.sh` 驗證五個兄弟倉（`workflow`、`rag-harness`、`agent-context-mcp-server`、`kev-harness`、`mcts-dual-system`）的設定檔、程式常數與 `workflow` 之 `benchmark-contract.md` 間 12 項門檻與 5 個 L1 節點清單一致（不直接解析本倉 `README.md` 與 `docs/architecture.md`）。
 
 | # | 指標名稱 | 門檻條件 | 量測與分母定義 | 空樣本／違規處理 | 分期 |
 |---|---|---|---|---|---|
@@ -260,18 +260,20 @@ flowchart LR
 | 紅線不變量測試 | INV-01～INV-05（L0 永不下放、Approval Queue、唯讀零寫回、`.private/`、`KevhRedlineGuard`） | `bash tests/test_redline_invariants.sh` |
 | Wave 1 跨倉整合 | `workflow` + `rag-harness` + `agent-context-mcp-server` Approval Queue 閉環與回歸鏈 | `bash tests/test_wave1_integration.sh` |
 | Wave 2 跨六倉 E2E | M14 六階段端到端鏈路（分流熔斷 → 記憶萃取 → 審核重建 → 影子落盤 → 蒸餾橋接與零洩漏切分 → `--no-link`） | `bash tests/e2e/run.sh` |
-| 指標與節點防漂移 | 12 項指標門檻、`thresholds.json` 與 5 個 L1 節點跨六倉一致性及反假綠驗證 | `bash tests/test_threshold_sync.sh` |
+| 指標與節點防漂移 | 12 項指標門檻、`thresholds.json` 與 5 個 L1 節點跨五個兄弟倉設定／常數與 `benchmark-contract.md` 一致性及反假綠驗證 | `bash tests/test_threshold_sync.sh` |
 
 ### 統一退出碼契約（`0/1/2/3/4/64`）
 
-各模組 CLI、L0 閘門與 `metrics/runner.py` 採用一致退出碼語意（完整排錯對照見 [健康檢查、排錯與安全卸載](troubleshooting.md)）：
+各模組 CLI（如 `loop-ctl.sh`、`rag_queue.py`、`l0-state-gate.py`、`l0-triage.py`、`l0-circuit-breaker.py`）採用共用退出碼契約（完整排錯對照見 [健康檢查、排錯與安全卸載](troubleshooting.md)）：
 
 - `0`：成功通過（含 `loop-ctl.sh` 正常降級與 `pre-audit-pending.sh` 四態非阻擋浮出）。
 - `1`：驗證失敗、紅線指標未達門檻、高風險降級 `> 0`、連續失敗熔斷（`l0-circuit-breaker.py`），或空樣本／分母為 `0` 的 **fail-closed** 拒絕。
 - `2`：硬安全／邊界阻擋（如 `l0-triage.py --force-route` 非法降級、`--out` 寫入 `/tmp` 或 `.private`、試圖放寬 `triage_high_risk_downgrade_max != 0`）或必要資源不可用。
-- `3`：輸入檔案解析失敗（非合法 UTF-8／JSON 格式損毀）、Profile 違規或禁用的系統 Python。
+- `3`：輸入檔案解析失敗（非合法 UTF-8／JSON 格式損毀，適用支援 exit `3` 之模組如 `rag_queue.py`／`l0-state-gate.py`）、Profile 違規或禁用的系統 Python。
 - `4`：安全護欄攔截或設定錯誤（MCP 註冊衝突、禁用 `--resume`／可寫旗標、路徑穿越或非法契約參數）。
 - `64`：CLI 用法錯誤（未知子命令、互斥參數衝突或對 `agent-context workflow` 呼叫 `sentinel`）。
-- 註：`wf-dispatch.sh` 遇 `readonly_cli=unverified`（如 `agy`）切換 `host-subtask` 隔離時額外回傳 `5`。
+- 註：
+  - `metrics/runner.py` 採用標準 `argparse`，對 JSON 解析錯誤與參數用法錯誤皆回傳 exit `2`（空樣本與指標未達門檻仍回傳 exit `1`）。
+  - `wf-dispatch.sh` 遇 `readonly_cli=unverified`（如 `agy`）切換 `host-subtask` 隔離時額外回傳 `5`。
 
 下一步：前往 [完整安裝與多 Agent 配置指南](installation.md) 完成基礎環境建置。
