@@ -1,0 +1,9 @@
+{
+  "task_id": "M14-E2E-LOW-RISK-01",
+  "changed_files": 1,
+  "cross_module_edges": 0,
+  "similar_failure_count": 0,
+  "spec_ambiguity": 0.0,
+  "coverage_gap": 0.0,
+  "risk_tags": []
+}
