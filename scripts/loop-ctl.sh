@@ -313,9 +313,11 @@ from __future__ import annotations
 from datetime import date, datetime
 import importlib.util
 import json
+import math
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
@@ -402,6 +404,7 @@ def _collect_known_paths(cfg: Mapping[str, Any]) -> List[str]:
         "WORKFLOW_HOME",
         "WORKFLOW_CONFIG",
         "WORKFLOW_RAG_CORPUS_ROOT",
+        "KEV_HARNESS_PRIVATE_DIR",
     ):
         val = os.environ.get(env_key, "")
         if val:
@@ -612,8 +615,11 @@ def _resolve_roots(cfg: Mapping[str, Any]) -> Dict[str, Optional[str]]:
         if p not in playground_candidates:
             playground_candidates.append(p)
 
+    def _disable_sibling_autodiscover() -> bool:
+        return os.environ.get("LOOP_CTL_DISABLE_SIBLING_AUTODISCOVER") == "1"
+
     def _find_sibling(*rel_paths: str) -> Optional[str]:
-        if os.environ.get("LOOP_CTL_DISABLE_SIBLING_AUTODISCOVER") == "1":
+        if _disable_sibling_autodiscover():
             return None
         for base in playground_candidates:
             for rel in rel_paths:
@@ -672,6 +678,14 @@ def _resolve_roots(cfg: Mapping[str, Any]) -> Dict[str, Optional[str]]:
         staging_dir = os.path.expanduser(cfg["staging_dir"])
     elif os.environ.get("WORKFLOW_RAG_STAGING_DIR", "").strip():
         staging_dir = os.path.expanduser(os.environ["WORKFLOW_RAG_STAGING_DIR"].strip())
+    elif not _disable_sibling_autodiscover():
+        try:
+            default_staging = Path.home() / ".local" / "share" / "rag-harness" / "staging"
+            st = os.lstat(str(default_staging))
+            if stat.S_ISDIR(st.st_mode):
+                staging_dir = str(default_staging)
+        except (OSError, RuntimeError):
+            staging_dir = None
 
     rag_profile: Optional[str] = None
     if os.environ.get("WORKFLOW_RAG_PROFILE", "").strip():
@@ -1360,6 +1374,232 @@ def probe_agent_context(
     }
 
 
+_MAX_CALIBRATION_BYTES = 1048576
+_CALIBRATION_REPORT_REL_PATHS = (
+    "calibration-report.json",
+    "calibration_report.json",
+    "reports/calibration-report.json",
+    "reports/calibration_report.json",
+    "calibration/calibration-report.json",
+    "calibration/calibration_report.json",
+)
+
+
+def _empty_calibration_telemetry(state: str) -> Dict[str, Any]:
+    return {
+        "state": state,
+        "ece": None,
+        "ece_max": None,
+        "abstain_rate": None,
+        "system1_calls_after_rollback": None,
+        "sample_count": None,
+        "human_approved": None,
+        "can_promote": None,
+        "recommendation": None,
+    }
+
+
+def _reject_nonfinite_json(literal: str) -> Any:
+    raise ValueError(f"non-finite JSON constant: {literal}")
+
+
+def _extract_opt_float(src: Mapping[str, Any], fallback: Mapping[str, Any], key: str) -> Optional[float]:
+    val = src[key] if key in src else fallback.get(key)
+    if val is None:
+        return None
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        raise ValueError(f"expected float for {key}")
+    try:
+        fval = float(val)
+    except (ValueError, OverflowError, TypeError) as exc:
+        raise ValueError(f"invalid float for {key}") from exc
+    if not math.isfinite(fval):
+        raise ValueError(f"non-finite float for {key}")
+    return fval
+
+
+def _extract_opt_int(src: Mapping[str, Any], fallback: Mapping[str, Any], key: str) -> Optional[int]:
+    val = src[key] if key in src else fallback.get(key)
+    if val is None:
+        return None
+    if isinstance(val, bool) or not isinstance(val, int):
+        raise ValueError(f"expected int for {key}")
+    return val
+
+
+def _extract_opt_bool(src: Mapping[str, Any], fallback: Mapping[str, Any], key: str) -> Optional[bool]:
+    val = src[key] if key in src else fallback.get(key)
+    if val is None:
+        return None
+    if not isinstance(val, bool):
+        raise ValueError(f"expected bool for {key}")
+    return val
+
+
+def _extract_opt_str(src: Mapping[str, Any], fallback: Mapping[str, Any], key: str) -> Optional[str]:
+    val = src[key] if key in src else fallback.get(key)
+    if val is None:
+        return None
+    if not isinstance(val, str):
+        raise ValueError(f"expected str for {key}")
+    cleaned = val.strip()
+    return cleaned if cleaned else None
+
+
+def _open_calibration_report_fd(priv_fd: int) -> Tuple[str, Optional[int]]:
+    dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    file_flags = os.O_RDONLY | os.O_NOFOLLOW
+    for rel_path in _CALIBRATION_REPORT_REL_PATHS:
+        parts = rel_path.split("/")
+        opened_dirs: List[int] = []
+        cur_fd = priv_fd
+        missing_dir = False
+        try:
+            for seg in parts[:-1]:
+                try:
+                    next_fd = os.open(seg, dir_flags, dir_fd=cur_fd)
+                except FileNotFoundError:
+                    missing_dir = True
+                    break
+                except OSError:
+                    return "unknown", None
+                opened_dirs.append(next_fd)
+                cur_fd = next_fd
+            if missing_dir:
+                continue
+            try:
+                file_fd = os.open(parts[-1], file_flags, dir_fd=cur_fd)
+            except FileNotFoundError:
+                continue
+            except OSError:
+                return "unknown", None
+            return "found", file_fd
+        finally:
+            for dfd in reversed(opened_dirs):
+                try:
+                    os.close(dfd)
+                except OSError:
+                    pass
+    return "unavailable", None
+
+
+def _probe_calibration_telemetry(repo_root: str, private_mode: str) -> Dict[str, Any]:
+    if private_mode == "public_forced":
+        return _empty_calibration_telemetry("public_forced")
+
+    env_priv = os.environ.get("KEV_HARNESS_PRIVATE_DIR", "").strip()
+    if env_priv:
+        if "\x00" in env_priv:
+            return _empty_calibration_telemetry("unknown")
+        expanded = Path(os.path.expanduser(env_priv))
+        if str(expanded).startswith("~"):
+            return _empty_calibration_telemetry("unknown")
+        priv_candidate = expanded if expanded.is_absolute() else (Path(repo_root) / expanded)
+    else:
+        priv_candidate = Path(repo_root) / ".private"
+
+    dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    priv_fd = -1
+    file_fd = -1
+    try:
+        try:
+            priv_fd = os.open(str(priv_candidate), dir_flags)
+        except FileNotFoundError:
+            return _empty_calibration_telemetry("unavailable")
+        except OSError:
+            return _empty_calibration_telemetry("unknown")
+
+        try:
+            repo_st = os.stat(repo_root)
+            priv_fst = os.fstat(priv_fd)
+        except OSError:
+            return _empty_calibration_telemetry("unknown")
+        if (priv_fst.st_dev, priv_fst.st_ino) == (repo_st.st_dev, repo_st.st_ino):
+            return _empty_calibration_telemetry("unknown")
+
+        probe_status, file_fd_opt = _open_calibration_report_fd(priv_fd)
+        if probe_status != "found" or file_fd_opt is None:
+            return _empty_calibration_telemetry(probe_status)
+        file_fd = file_fd_opt
+
+        try:
+            fst = os.fstat(file_fd)
+            if not stat.S_ISREG(fst.st_mode) or fst.st_size > _MAX_CALIBRATION_BYTES:
+                return _empty_calibration_telemetry("unknown")
+            fh = os.fdopen(file_fd, "r", encoding="utf-8")
+            file_fd = -1
+            with fh:
+                raw_text = fh.read(_MAX_CALIBRATION_BYTES + 1)
+        except (OSError, UnicodeDecodeError):
+            return _empty_calibration_telemetry("unknown")
+    finally:
+        if file_fd >= 0:
+            try:
+                os.close(file_fd)
+            except OSError:
+                pass
+        if priv_fd >= 0:
+            try:
+                os.close(priv_fd)
+            except OSError:
+                pass
+
+    if len(raw_text) > _MAX_CALIBRATION_BYTES or len(raw_text.encode("utf-8")) > _MAX_CALIBRATION_BYTES:
+        return _empty_calibration_telemetry("unknown")
+
+    try:
+        parsed = json.loads(raw_text, parse_constant=_reject_nonfinite_json)
+    except (ValueError, OverflowError, TypeError):
+        return _empty_calibration_telemetry("unknown")
+
+    if not isinstance(parsed, dict):
+        return _empty_calibration_telemetry("unknown")
+
+    report_node = parsed.get("report")
+    if "report" in parsed and report_node is not None and not isinstance(report_node, dict):
+        return _empty_calibration_telemetry("unknown")
+    src = report_node if isinstance(report_node, dict) else parsed
+
+    try:
+        ece = _extract_opt_float(src, parsed, "ece")
+        ece_max = _extract_opt_float(src, parsed, "ece_max")
+        abstain_rate = _extract_opt_float(src, parsed, "abstain_rate")
+        system1_calls_after_rollback = _extract_opt_int(src, parsed, "system1_calls_after_rollback")
+        sample_count = _extract_opt_int(src, parsed, "sample_count")
+        human_approved = _extract_opt_bool(src, parsed, "human_approved")
+        can_promote = _extract_opt_bool(src, parsed, "can_promote")
+        recommendation = _extract_opt_str(src, parsed, "recommendation")
+    except (ValueError, OverflowError, TypeError):
+        return _empty_calibration_telemetry("unknown")
+
+    if all(
+        v is None
+        for v in (
+            ece,
+            ece_max,
+            abstain_rate,
+            system1_calls_after_rollback,
+            sample_count,
+            human_approved,
+            can_promote,
+            recommendation,
+        )
+    ):
+        return _empty_calibration_telemetry("unknown")
+
+    return {
+        "state": "available",
+        "ece": ece,
+        "ece_max": ece_max,
+        "abstain_rate": abstain_rate,
+        "system1_calls_after_rollback": system1_calls_after_rollback,
+        "sample_count": sample_count,
+        "human_approved": human_approved,
+        "can_promote": can_promote,
+        "recommendation": recommendation,
+    }
+
+
 def probe_kev_harness(roots: Mapping[str, Optional[str]], no_link: bool) -> Dict[str, Any]:
     if no_link:
         return {
@@ -1368,17 +1608,20 @@ def probe_kev_harness(roots: Mapping[str, Optional[str]], no_link: bool) -> Dict
             "available": False,
             "l1_enabled": False,
             "private_dir_mode": "no-link",
+            "calibration_telemetry": _empty_calibration_telemetry("standalone"),
             "reason": "no_link_mode",
         }
 
     kevh_root = roots.get("kevh_root")
+    private_mode = _describe_kevh_private_env()
     if not kevh_root or not os.path.isdir(kevh_root):
         return {
             "stage": "To-Be/Shadow",
             "status": "unavailable",
             "available": False,
             "l1_enabled": os.environ.get("KEVH_L1_ENABLED", "0") == "1",
-            "private_dir_mode": _describe_kevh_private_env(),
+            "private_dir_mode": private_mode,
+            "calibration_telemetry": _empty_calibration_telemetry("unavailable"),
             "reason": "kevh_root_missing",
         }
 
@@ -1400,12 +1643,19 @@ def probe_kev_harness(roots: Mapping[str, Optional[str]], no_link: bool) -> Dict
         status = "unavailable"
         reason = "kevh_scripts_missing"
 
+    cal_telemetry = (
+        _probe_calibration_telemetry(kevh_root, private_mode)
+        if (status == "shadow" or present > 0)
+        else _empty_calibration_telemetry("unavailable")
+    )
+
     return {
         "stage": "To-Be/Shadow",
         "status": status,
         "available": present > 0,
         "l1_enabled": os.environ.get("KEVH_L1_ENABLED", "0") == "1",
-        "private_dir_mode": _describe_kevh_private_env(),
+        "private_dir_mode": private_mode,
+        "calibration_telemetry": cal_telemetry,
         "checks": checks,
         "reason": reason,
     }
@@ -1426,6 +1676,7 @@ def probe_mcts(roots: Mapping[str, Optional[str]], no_link: bool) -> Dict[str, A
             "stage": "To-Be/Shadow",
             "status": "standalone",
             "available": False,
+            "calibration_telemetry": _empty_calibration_telemetry("standalone"),
             "reason": "no_link_mode",
         }
 
@@ -1435,6 +1686,7 @@ def probe_mcts(roots: Mapping[str, Optional[str]], no_link: bool) -> Dict[str, A
             "stage": "To-Be/Shadow",
             "status": "unavailable",
             "available": False,
+            "calibration_telemetry": _empty_calibration_telemetry("unavailable"),
             "reason": "mcts_root_missing",
         }
 
@@ -1455,10 +1707,18 @@ def probe_mcts(roots: Mapping[str, Optional[str]], no_link: bool) -> Dict[str, A
         status = "unavailable"
         reason = "mcts_files_missing"
 
+    private_mode = _describe_kevh_private_env()
+    cal_telemetry = (
+        _probe_calibration_telemetry(mcts_root, private_mode)
+        if (status == "shadow" or present > 0)
+        else _empty_calibration_telemetry("unavailable")
+    )
+
     return {
         "stage": "To-Be/Shadow",
         "status": status,
         "available": present > 0,
+        "calibration_telemetry": cal_telemetry,
         "checks": checks,
         "reason": reason,
     }
