@@ -426,10 +426,64 @@ else
 fi
 
 python3 -B - "$DASH_HTML" "${WORK_TMP}/sc06_dash.out" <<'PY'
-import json, sys
+import json, re, sys
 html_text = open(sys.argv[1], encoding="utf-8").read()
-for token in ("<!DOCTYPE html>", "<style>", "感受", "記憶", "反射", "經驗", "學習", "Pending RAG Approvals: 2", "As-Is", "To-Be/Shadow"):
+for token in (
+    "<!DOCTYPE html>",
+    "<style>",
+    "感受",
+    "記憶",
+    "反射",
+    "經驗",
+    "學習",
+    "Pending RAG Approvals: 2",
+    "As-Is",
+    "To-Be/Shadow",
+    # Night City HUD palette
+    "#07080f",
+    "#0d1021",
+    "#00f0ff",
+    "#ff2a85",
+    "#fcee0a",
+    # HUD effects
+    "clip-path",
+    "repeating-linear-gradient",
+    "box-shadow",
+    "text-shadow",
+    # Offline cyber font stack
+    "Michroma",
+    "Orbitron",
+    "Share Tech Mono",
+    "Taipei Sans TC",
+    "GenSekiGothic TW",
+    # Accessibility & HUD section tags
+    "@media (prefers-reduced-motion: reduce)",
+    "SYS://01",
+    "QUEUE://02",
+    "NODES://03",
+):
     assert token in html_text, f"missing {token} in HTML"
+
+reduced_start = re.search(r"@media\s*\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)\s*\{", html_text)
+assert reduced_start is not None, "missing @media (prefers-reduced-motion: reduce) block"
+depth = 0
+block_end = None
+for idx in range(reduced_start.end() - 1, len(html_text)):
+    ch = html_text[idx]
+    if ch == "{":
+        depth += 1
+    elif ch == "}":
+        depth -= 1
+        if depth == 0:
+            block_end = idx
+            break
+assert block_end is not None, "unclosed @media (prefers-reduced-motion: reduce) block"
+reduced_block = html_text[reduced_start.end():block_end]
+assert "animation: none" in reduced_block, "missing animation: none inside prefers-reduced-motion block"
+
+lower_html = html_text.lower()
+for forbidden in ("<link", "@import", "<script", "url(http", "http://", "https://"):
+    assert forbidden not in lower_html, f"forbidden external/injection token found: {forbidden}"
 
 payload = json.load(open(sys.argv[2], encoding="utf-8"))
 assert payload["schema"] == "loop-dashboard/1"
@@ -437,7 +491,97 @@ assert payload["written"] is True
 assert payload["out_name"] == "dashboard.html"
 assert len(payload["dimensions"]) == 5
 PY
-pass_case "SC-06: dashboard HTML content & JSON verified"
+pass_case "SC-06: dashboard HTML content, Night City HUD tokens & JSON verified"
+
+# SC-06b: XSS escaping test (CLI end-to-end + _render_dashboard_html direct unit check)
+XSS_WF="${WORK_TMP}/xss_mock_wf"
+mkdir -p "${XSS_WF}/teamwork-workflow/skill/scripts" "${XSS_WF}/lib"
+cat > "${XSS_WF}/teamwork-workflow/skill/scripts/l0-triage.py" <<'PY'
+print("ok")
+PY
+cat > "${XSS_WF}/teamwork-workflow/skill/scripts/l0-circuit-breaker.py" <<'PY'
+print("ok")
+PY
+cat > "${XSS_WF}/teamwork-workflow/skill/scripts/l0-state-gate.py" <<'PY'
+print("ok")
+PY
+cat > "${XSS_WF}/lib/wf-dispatch.sh" <<'SH'
+#!/usr/bin/env bash
+exit 0
+SH
+cat > "${XSS_WF}/teamwork-workflow/skill/scripts/pre-audit-pending.sh" <<'SH'
+#!/usr/bin/env bash
+printf '{"gate":"pending-surface","ok":true,"state":"unknown","pending_count":null,"reason":"<script>alert(1)</script>","line":"<script>alert(1)</script>"}\n'
+exit 0
+SH
+chmod +x "${XSS_WF}/lib/wf-dispatch.sh" "${XSS_WF}/teamwork-workflow/skill/scripts/pre-audit-pending.sh"
+
+XSS_HTML="${WORK_TMP}/xss_dash.html"
+run_capture "${WORK_TMP}/sc06_xss.out" "${WORK_TMP}/sc06_xss.err" \
+  /bin/bash "$LOOP_CTL" dashboard --out "$XSS_HTML" --json \
+  --workflow-root "$XSS_WF" \
+  --rag-root "$MOCK_RAG" \
+  --ac-root "$MOCK_AC" \
+  --ac-python "$SYS_PY" \
+  --ac-memory-fixture "$MOCK_MEM_JSON" \
+  --kevh-root "$MOCK_KEVH" \
+  --mcts-root "$MOCK_MCTS" \
+  --as-of 2026-12-27
+assert_exit_code "SC-06b: dashboard XSS mock CLI" 0 "$LAST_RC"
+
+python3 -B - "$LOOP_CTL" "$XSS_HTML" <<'PY'
+import ast, sys
+
+loop_ctl_text = open(sys.argv[1], encoding="utf-8").read()
+xss_cli_html = open(sys.argv[2], encoding="utf-8").read()
+assert "<script" not in xss_cli_html.lower(), "raw <script> leaked in CLI dashboard HTML"
+
+marker = '"$PY_BIN" -B -c \'\n'
+start = loop_ctl_text.rindex(marker) + len(marker)
+end = loop_ctl_text.rindex("\n'")
+py_src = loop_ctl_text[start:end]
+tree = ast.parse(py_src)
+tree.body = [
+    node for node in tree.body
+    if not (isinstance(node, ast.If) and isinstance(node.test, ast.Compare))
+]
+ns = {}
+exec(compile(tree, sys.argv[1], "exec"), ns)
+
+xss_payload = "<script>alert(1)</script>"
+subs = {
+    name: {"stage": "As-Is", "status": "unknown", "reason": xss_payload}
+    for name in ("workflow", "rag-harness", "agent-context", "kev-harness", "mcts-dual-system")
+}
+pending = {
+    "state": "unknown",
+    "count": None,
+    "reason": xss_payload,
+    "line": f"Pending RAG Approvals: {xss_payload}",
+    "source": xss_payload,
+}
+dims = [
+    {
+        "id": "perception",
+        "zh": "感受",
+        "en": "Perception & Routing",
+        "repo": "workflow",
+        "stage": "As-Is",
+        "status": "unknown",
+        "summary": xss_payload,
+    }
+]
+rendered = ns["_render_dashboard_html"](
+    mode=xss_payload,
+    as_of=xss_payload,
+    subsystems=subs,
+    pending=pending,
+    dimensions=dims,
+)
+assert "&lt;script&gt;alert(1)&lt;/script&gt;" in rendered, "escaped &lt;script&gt; missing from _render_dashboard_html output"
+assert "<script" not in rendered.lower(), "raw <script> found in _render_dashboard_html output"
+PY
+pass_case "SC-06b: dashboard XSS escaping verified"
 
 # ============================================================================
 # SC-07: --out security boundary checks (exit 2 for /tmp and .private)

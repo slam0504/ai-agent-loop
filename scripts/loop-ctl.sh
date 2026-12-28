@@ -1578,62 +1578,207 @@ def _render_dashboard_html(
 <title>ai-agent-loop Cognitive Dashboard</title>
 <style>
   :root {{
-    --bg: #0f172a;
-    --panel: #1e293b;
-    --border: #334155;
-    --text: #e2e8f0;
-    --muted: #94a3b8;
-    --ok-bg: #064e3b;
-    --ok-fg: #6ee7b7;
-    --shadow-bg: #1e1b4b;
-    --shadow-fg: #a5b4fc;
-    --warn-bg: #451a03;
-    --warn-fg: #fcd34d;
-    --unk-bg: #4c1d95;
-    --unk-fg: #ddd6fe;
-    --off-bg: #3f1d2b;
-    --off-fg: #fda4af;
+    --bg: #07080f;
+    --panel: #0d1021;
+    --panel-alt: #121730;
+    --border: rgba(0, 240, 255, 0.3);
+    --neon-cyan: #00f0ff;
+    --neon-magenta: #ff2a85;
+    --neon-yellow: #fcee0a;
+    --text: #e6faff;
+    --muted: #8ab4c9;
+    --ok-bg: rgba(0, 240, 255, 0.12);
+    --ok-fg: #00f0ff;
+    --ok-bd: rgba(0, 240, 255, 0.78);
+    --shadow-bg: rgba(168, 85, 247, 0.16);
+    --shadow-fg: #d8b4fe;
+    --shadow-bd: rgba(192, 132, 252, 0.78);
+    --warn-bg: rgba(252, 238, 10, 0.14);
+    --warn-fg: #fcee0a;
+    --warn-bd: rgba(252, 238, 10, 0.82);
+    --unk-bg: rgba(255, 42, 133, 0.14);
+    --unk-fg: #ff77b7;
+    --unk-bd: rgba(255, 42, 133, 0.75);
+    --off-bg: rgba(255, 42, 133, 0.2);
+    --off-fg: #ff4d94;
+    --off-bd: rgba(255, 42, 133, 0.9);
+    --font-display: "Michroma", "Orbitron", "Share Tech Mono", "Taipei Sans TC", "GenSekiGothic TW", ui-monospace, monospace, sans-serif;
+    --font-mono: "Share Tech Mono", "Orbitron", "Taipei Sans TC", "GenSekiGothic TW", ui-monospace, SFMono-Regular, Menlo, monospace;
   }}
   * {{ box-sizing: border-box; }}
   body {{
     margin: 0;
-    padding: 24px;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-    background: var(--bg);
+    padding: 28px 24px 36px;
+    font-family: var(--font-display);
+    background-color: var(--bg);
+    background-image:
+      radial-gradient(circle at 12% 8%, rgba(0, 240, 255, 0.11), transparent 36%),
+      radial-gradient(circle at 88% 14%, rgba(255, 42, 133, 0.11), transparent 34%),
+      repeating-linear-gradient(
+        0deg,
+        rgba(0, 240, 255, 0.035) 0px,
+        rgba(0, 240, 255, 0.035) 1px,
+        transparent 1px,
+        transparent 32px
+      ),
+      repeating-linear-gradient(
+        90deg,
+        rgba(0, 240, 255, 0.035) 0px,
+        rgba(0, 240, 255, 0.035) 1px,
+        transparent 1px,
+        transparent 32px
+      );
     color: var(--text);
-    line-height: 1.5;
+    line-height: 1.55;
+    min-height: 100vh;
+    position: relative;
   }}
-  .wrap {{ max-width: 1080px; margin: 0 auto; }}
-  header {{
+  .scanlines {{
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 999;
+    background: repeating-linear-gradient(
+      180deg,
+      rgba(0, 240, 255, 0.03) 0px,
+      rgba(0, 240, 255, 0.03) 1px,
+      rgba(7, 8, 15, 0.14) 1px,
+      rgba(7, 8, 15, 0.14) 3px
+    );
+    animation: scanFlicker 6s linear infinite;
+  }}
+  @keyframes scanFlicker {{
+    0%, 100% {{ opacity: 0.55; }}
+    50% {{ opacity: 0.38; }}
+  }}
+  @keyframes hudPulse {{
+    0%, 100% {{
+      opacity: 1;
+      box-shadow: 0 0 8px var(--neon-cyan), 0 0 18px rgba(0, 240, 255, 0.65);
+    }}
+    50% {{
+      opacity: 0.45;
+      box-shadow: 0 0 4px var(--neon-magenta), 0 0 10px rgba(255, 42, 133, 0.5);
+    }}
+  }}
+  .wrap {{
+    max-width: 1140px;
+    margin: 0 auto;
+    position: relative;
+    z-index: 1;
+  }}
+  .hud-header {{
     display: flex;
     flex-wrap: wrap;
     justify-content: space-between;
     align-items: center;
-    gap: 12px;
-    padding-bottom: 16px;
-    border-bottom: 1px solid var(--border);
-    margin-bottom: 20px;
-  }}
-  h1 {{ margin: 0; font-size: 1.4rem; letter-spacing: 0.02em; }}
-  h2 {{ margin: 24px 0 12px; font-size: 1.05rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }}
-  .pill {{
-    display: inline-block;
-    padding: 4px 10px;
-    border-radius: 999px;
-    font-size: 0.82rem;
-    background: var(--panel);
+    gap: 16px;
+    padding: 18px 22px;
+    margin-bottom: 24px;
+    background: linear-gradient(135deg, rgba(13, 16, 33, 0.96), rgba(18, 23, 48, 0.92));
     border: 1px solid var(--border);
+    border-top: 2px solid var(--neon-cyan);
+    border-left: 3px solid var(--neon-magenta);
+    clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 14px 100%, 0 calc(100% - 14px));
+    box-shadow:
+      0 0 24px rgba(0, 240, 255, 0.14),
+      inset 0 0 24px rgba(0, 240, 255, 0.05);
+  }}
+  .hud-title-row {{
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }}
+  .hud-pulse {{
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    background: var(--neon-cyan);
+    flex-shrink: 0;
+    animation: hudPulse 2.2s ease-in-out infinite;
+  }}
+  h1 {{
+    margin: 0;
+    font-size: 1.35rem;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--text);
+    text-shadow:
+      0 0 10px rgba(0, 240, 255, 0.6),
+      2px 0 12px rgba(255, 42, 133, 0.45);
+  }}
+  .hud-pills {{
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+  }}
+  .pill {{
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 12px;
+    font-family: var(--font-mono);
+    font-size: 0.82rem;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    background: rgba(7, 8, 15, 0.88);
+    border: 1px solid rgba(0, 240, 255, 0.45);
+    color: var(--text);
+    clip-path: polygon(0 0, calc(100% - 8px) 0, 100% 8px, 100% 100%, 8px 100%, 0 calc(100% - 8px));
+    box-shadow: 0 0 10px rgba(0, 240, 255, 0.14);
+  }}
+  .pill-key {{
+    color: var(--neon-cyan);
+    text-shadow: 0 0 8px rgba(0, 240, 255, 0.55);
+  }}
+  h2 {{
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin: 26px 0 14px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid rgba(0, 240, 255, 0.22);
+    font-size: 0.98rem;
+    color: var(--text);
+    text-transform: uppercase;
+    letter-spacing: 0.07em;
+    text-shadow: 0 0 8px rgba(0, 240, 255, 0.3);
+  }}
+  .hud-tag {{
+    display: inline-block;
+    padding: 2px 9px;
+    font-family: var(--font-mono);
+    font-size: 0.8rem;
+    letter-spacing: 0.08em;
+    color: var(--neon-yellow);
+    background: rgba(252, 238, 10, 0.1);
+    border: 1px solid rgba(252, 238, 10, 0.65);
+    text-shadow: 0 0 8px rgba(252, 238, 10, 0.5);
+    box-shadow: 0 0 10px rgba(252, 238, 10, 0.16);
   }}
   .grid {{
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-    gap: 14px;
+    gap: 16px;
   }}
   .card {{
-    background: var(--panel);
+    background: linear-gradient(160deg, var(--panel), var(--panel-alt));
     border: 1px solid var(--border);
-    border-radius: 10px;
-    padding: 14px 16px;
+    border-top: 2px solid var(--neon-cyan);
+    border-left: 2px solid rgba(0, 240, 255, 0.72);
+    padding: 15px 17px;
+    clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 14px 100%, 0 calc(100% - 14px));
+    box-shadow:
+      0 0 16px rgba(0, 240, 255, 0.11),
+      inset 0 0 20px rgba(0, 240, 255, 0.04);
+    transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+  }}
+  .card:hover {{
+    border-color: var(--neon-magenta);
+    box-shadow:
+      0 0 22px rgba(255, 42, 133, 0.22),
+      inset 0 0 20px rgba(0, 240, 255, 0.07);
   }}
   .card-head {{
     display: flex;
@@ -1642,59 +1787,160 @@ def _render_dashboard_html(
     gap: 8px;
     margin-bottom: 8px;
   }}
-  .dim-title {{ font-weight: 700; font-size: 0.98rem; }}
-  .meta {{ font-size: 0.82rem; color: var(--muted); margin-bottom: 6px; }}
-  .summary {{ margin: 0; font-size: 0.88rem; }}
-  .badge {{
-    padding: 2px 8px;
-    border-radius: 6px;
-    font-size: 0.78rem;
-    font-weight: 600;
+  .dim-title {{
+    font-weight: 700;
+    font-size: 0.96rem;
+    color: var(--text);
+    text-shadow: 0 0 6px rgba(0, 240, 255, 0.25);
   }}
-  .badge-ok {{ background: var(--ok-bg); color: var(--ok-fg); }}
-  .badge-shadow {{ background: var(--shadow-bg); color: var(--shadow-fg); }}
-  .badge-warn {{ background: var(--warn-bg); color: var(--warn-fg); }}
-  .badge-unknown {{ background: var(--unk-bg); color: var(--unk-fg); }}
-  .badge-off {{ background: var(--off-bg); color: var(--off-fg); }}
+  .meta {{
+    font-family: var(--font-mono);
+    font-size: 0.81rem;
+    color: var(--muted);
+    margin-bottom: 6px;
+  }}
+  .summary {{
+    margin: 0;
+    font-family: var(--font-mono);
+    font-size: 0.86rem;
+    color: var(--text);
+  }}
+  .badge {{
+    display: inline-block;
+    padding: 3px 9px;
+    font-family: var(--font-mono);
+    font-size: 0.76rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    border: 1px solid transparent;
+    clip-path: polygon(0 0, calc(100% - 6px) 0, 100% 6px, 100% 100%, 6px 100%, 0 calc(100% - 6px));
+  }}
+  .badge-ok {{
+    background: var(--ok-bg);
+    color: var(--ok-fg);
+    border-color: var(--ok-bd);
+    box-shadow: 0 0 10px rgba(0, 240, 255, 0.28);
+    text-shadow: 0 0 6px rgba(0, 240, 255, 0.6);
+  }}
+  .badge-shadow {{
+    background: var(--shadow-bg);
+    color: var(--shadow-fg);
+    border-color: var(--shadow-bd);
+    box-shadow: 0 0 10px rgba(192, 132, 252, 0.28);
+    text-shadow: 0 0 6px rgba(216, 180, 254, 0.5);
+  }}
+  .badge-warn {{
+    background: var(--warn-bg);
+    color: var(--warn-fg);
+    border-color: var(--warn-bd);
+    box-shadow: 0 0 10px rgba(252, 238, 10, 0.28);
+    text-shadow: 0 0 6px rgba(252, 238, 10, 0.5);
+  }}
+  .badge-unknown {{
+    background: var(--unk-bg);
+    color: var(--unk-fg);
+    border-color: var(--unk-bd);
+    box-shadow: 0 0 10px rgba(255, 42, 133, 0.24);
+    text-shadow: 0 0 6px rgba(255, 119, 183, 0.45);
+  }}
+  .badge-off {{
+    background: var(--off-bg);
+    color: var(--off-fg);
+    border-color: var(--off-bd);
+    box-shadow: 0 0 12px rgba(255, 42, 133, 0.35);
+    text-shadow: 0 0 6px rgba(255, 77, 148, 0.6);
+  }}
+  .table-wrap {{
+    width: 100%;
+    overflow-x: auto;
+    background: linear-gradient(160deg, var(--panel), var(--panel-alt));
+    border: 1px solid var(--border);
+    border-top: 2px solid var(--neon-cyan);
+    border-left: 2px solid var(--neon-magenta);
+    clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 14px 100%, 0 calc(100% - 14px));
+    box-shadow: 0 0 18px rgba(0, 240, 255, 0.12);
+  }}
   table {{
     width: 100%;
     border-collapse: collapse;
-    background: var(--panel);
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    overflow: hidden;
+    background: transparent;
   }}
   th, td {{
     text-align: left;
-    padding: 10px 12px;
-    border-bottom: 1px solid var(--border);
-    font-size: 0.88rem;
+    padding: 11px 14px;
+    border-bottom: 1px solid rgba(0, 240, 255, 0.16);
+    font-size: 0.86rem;
   }}
-  th {{ color: var(--muted); font-weight: 600; }}
+  th {{
+    font-family: var(--font-mono);
+    color: var(--neon-cyan);
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    background: rgba(7, 8, 15, 0.55);
+    text-shadow: 0 0 8px rgba(0, 240, 255, 0.35);
+  }}
+  td {{
+    font-family: var(--font-mono);
+    color: var(--text);
+  }}
   tr:last-child td {{ border-bottom: none; }}
-  code {{ font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.84em; }}
-  footer {{ margin-top: 24px; font-size: 0.8rem; color: var(--muted); }}
+  tbody tr:hover {{ background: rgba(0, 240, 255, 0.05); }}
+  code {{
+    font-family: var(--font-mono);
+    font-size: 0.86em;
+    color: var(--neon-cyan);
+  }}
+  footer {{
+    margin-top: 26px;
+    padding-top: 12px;
+    border-top: 1px solid rgba(0, 240, 255, 0.2);
+    font-family: var(--font-mono);
+    font-size: 0.78rem;
+    color: var(--muted);
+    letter-spacing: 0.04em;
+  }}
+  @media (max-width: 640px) {{
+    body {{ padding: 14px 12px 24px; }}
+    .hud-header {{ padding: 14px; }}
+    h1 {{ font-size: 1.05rem; }}
+    th, td {{ padding: 9px 10px; font-size: 0.8rem; }}
+  }}
+  @media (prefers-reduced-motion: reduce) {{
+    *, *::before, *::after {{
+      animation: none !important;
+      transition: none !important;
+    }}
+    .scanlines {{
+      display: none !important;
+    }}
+  }}
 </style>
 </head>
 <body>
+<div class="scanlines" aria-hidden="true"></div>
 <div class="wrap">
-  <header>
+  <header class="hud-header">
     <div>
-      <h1>ai-agent-loop · Offline Cognitive Dashboard</h1>
+      <div class="hud-title-row">
+        <span class="hud-pulse" aria-hidden="true"></span>
+        <h1>ai-agent-loop · Offline Cognitive Dashboard</h1>
+      </div>
       <div class="meta">Read-only 5-repository state snapshot (As-Is vs To-Be/Shadow)</div>
     </div>
-    <div>
-      <span class="pill">Mode: <strong>{html.escape(mode)}</strong></span>
-      <span class="pill">As-Of: <strong>{html.escape(as_of)}</strong></span>
+    <div class="hud-pills">
+      <span class="pill"><span class="pill-key">MODE</span> <strong>{html.escape(mode)}</strong></span>
+      <span class="pill"><span class="pill-key">AS-OF</span> <strong>{html.escape(as_of)}</strong></span>
     </div>
   </header>
 
-  <h2>5 Cognitive Dimensions (感受 · 記憶 · 反射 · 經驗 · 學習)</h2>
+  <h2><span class="hud-tag">SYS://01</span> <span>5 Cognitive Dimensions (感受 · 記憶 · 反射 · 經驗 · 學習)</span></h2>
   <section class="grid">
     {dim_cards_html}
   </section>
 
-  <h2>Pending RAG Approvals Queue</h2>
+  <h2><span class="hud-tag">QUEUE://02</span> <span>Pending RAG Approvals Queue</span></h2>
   <section class="card">
     <div class="card-head">
       <span class="dim-title">{p_line_html}</span>
@@ -1703,15 +1949,17 @@ def _render_dashboard_html(
     <div class="meta">Count: <strong>{html.escape(p_count_display)}</strong> · Reason: <code>{html.escape(p_reason_display)}</code> · Source: <code>{p_source_html}</code></div>
   </section>
 
-  <h2>Subsystems Status</h2>
-  <table>
-    <thead>
-      <tr><th>Subsystem</th><th>Stage</th><th>Status</th><th>Detail / Reason</th></tr>
-    </thead>
-    <tbody>
-      {sub_rows_html}
-    </tbody>
-  </table>
+  <h2><span class="hud-tag">NODES://03</span> <span>Subsystems Status</span></h2>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>Subsystem</th><th>Stage</th><th>Status</th><th>Detail / Reason</th></tr>
+      </thead>
+      <tbody>
+        {sub_rows_html}
+      </tbody>
+    </table>
+  </div>
 
   <footer>Generated strictly offline via Python standard library. Zero external assets; host paths sanitized.</footer>
 </div>
