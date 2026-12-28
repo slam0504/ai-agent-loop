@@ -1,31 +1,113 @@
-# 交接紀錄：loop-ctl-wave2-telemetry-p1
+# 交接紀錄：loop-ctl-wave2-telemetry-p1（第 2 輪修正）
 
-- **一句話結論**：已完成 `loop-ctl-wave2-telemetry-p1` 全部實作與驗證並推送遠端，最新 SHA 為 `292f493429819c3894fe7cb7889a9f95efde7910`（待整合者送審）。
-- **關鍵事實（最多 5 行）**：
-  1. 僅修改 `scripts/loop-ctl.sh`（+246/-3 行）與 `tests/test_loop_ctl.sh`（+288 行），維持 Bash 3.2+ 與零 heredoc 約束。
-  2. `_resolve_roots` 補上 `~/.local/share/rag-harness/staging` 自動探測（受 `LOOP_CTL_DISABLE_SIBLING_AUTODISCOVER=1` 隔離，且以 `os.lstat` 拒追隨 symlink）。
-  3. 新增 `_probe_calibration_telemetry(repo_root, private_mode)` 並掛載至 `probe_kev_harness()` 與 `probe_mcts()`，支援 top-level 與巢狀 `report` 格式，嚴守 `public_forced` 不讀 `.private/`、1MB 上限與 `O_NOFOLLOW` 防越界、異常降級 `unknown`/`null`。
-  4. 新增 `SC-10` 回歸測試組（涵蓋有效遙測、`KEV_HARNESS_PRIVATE_DIR=""`、`unknown` 降級、`--no-link`、`unavailable`、`KEV_HARNESS_PRIVATE_DIR` 指定路徑與預設 staging 自動探測）。
-  5. 實測驗收全過：`bash -n`（exit 0）、`bash tests/test_loop_ctl.sh`（109 passed, 0 failed；帶 `LOOP_CTL_AC_PYTHON` 時 112 passed, 0 failed）、`bash scripts/loop-ctl.sh status --json`（exit 0、`pending_state: "zero"`、零 `/Users/` 外洩）。
+- **一句話結論**：已完成 `review-p1-r1.md` 三項阻塞修正與驗收並推送遠端，最新 SHA 為 `468129a053eb582f4f2ffdb95ad21ebcdb2996b6`。
+- **關鍵事實**：
+  1. 僅修改 `scripts/loop-ctl.sh` 與 `tests/test_loop_ctl.sh`（commit `468129a053eb582f4f2ffdb95ad21ebcdb2996b6`，未含任何其他檔案）。
+  2. **阻塞 1（數值溢位降級）**：`_extract_opt_float()` 與 `_probe_calibration_telemetry()` 捕捉 `(ValueError, OverflowError, TypeError)` 並統一降級為 `state: "unknown"`、所有遙測欄位 `None`；`SC-10h` 補上 `ece: 10**400` 回歸案例。
+  3. **阻塞 2（消除目錄檢查與開檔間 TOCTOU）**：改由 `os.open(priv_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)` 取得 `priv_fd`，再以 `_open_calibration_report_fd(priv_fd)` 逐層 `dir_fd` 開啟子目錄與目標檔（`O_NOFOLLOW`）、`os.fstat(file_fd)` 驗證一般檔案且 `<= 1 MiB`、`os.fdopen(file_fd, "r", encoding="utf-8")` 讀取，並於 `finally` 關閉所有 fd；`SC-10h` 補上中間目錄 symlink（`.private/reports` 指向外部目錄）拒讀降級測試。
+  4. **阻塞 3（本機實測 `status --json` 證據）**：本機執行 `bash scripts/loop-ctl.sh status --json`（exit 0），確認 `agent-context.reason == null`、`agent-context.total_entries == 8`、`rag-harness.pending_state == "zero"`，且無 `/Users/` 路徑外洩。
+  5. **驗收全過**：`bash -n`（exit 0）、`bash tests/test_loop_ctl.sh`（exit 0，112 passed, 0 failed；帶 `LOOP_CTL_AC_PYTHON` 為 115 passed, 0 failed）。
 
-- **目前狀態**：待審查（分支：`feat/loop-ctl-wave2-telemetry-p1`，最新 SHA：`292f493429819c3894fe7cb7889a9f95efde7910`）
+- **目前狀態**：待第 2 輪審查（分支：`feat/loop-ctl-wave2-telemetry-p1`，最新 SHA：`468129a053eb582f4f2ffdb95ad21ebcdb2996b6`）
 - **基準起點**：`loop-ctl-wave2-telemetry-base-v1`（`c073ce7ac0417a6f0f2dac2b3621d10f3d1252d0`）
-- **相關連結**：規劃書 `loop-ctl-wave2-telemetry-plan-v1` ｜ 票單 `loop-ctl-wave2-telemetry-plan-v1` ｜ 交接檔 `/Users/eason/playground/ai-agent-loop-records/loop-ctl-wave2-telemetry/handoff-p1.md`
+- **相關連結**：規劃書 `loop-ctl-wave2-telemetry-plan-v1` ｜ 上輪審查 `/Users/eason/playground/ai-agent-loop-records/loop-ctl-wave2-telemetry/review-p1-r1.md` ｜ 交接檔 `/Users/eason/playground/ai-agent-loop-records/loop-ctl-wave2-telemetry/handoff-p1.md`
 
-## 1. 已做的決定
-- **校準檔案讀取安全界線**：以 `os.lstat` 逐層檢查目錄與目標檔案，並以 `O_RDONLY | O_NOFOLLOW` 搭配 `os.fstat` 讀取（上限 1 MiB、拒絕非有限浮點常數與全空欄位），避免 TOCTOU 或符號連結越界；除規範要求的 4 條候選路徑外，亦兼容 `calibration/calibration-report.json`（`mcts_engine` 預設輸出路徑）。
-- **staging 自動探測隔離**：僅於 `no_link=False`、未傳 `--staging-dir`、未設 `WORKFLOW_RAG_STAGING_DIR` 且未設 `LOOP_CTL_DISABLE_SIBLING_AUTODISCOVER=1` 時探測 `~/.local/share/rag-harness/staging`，以 `stat.S_ISDIR(os.lstat(...).st_mode)` 確保為實體目錄。
+## 1. 第 2 輪變更摘要
+- `scripts/loop-ctl.sh`：
+  - `_extract_opt_float()` 捕捉 `(ValueError, OverflowError, TypeError)` 轉為 `ValueError`，`_probe_calibration_telemetry()` 亦對 `(ValueError, OverflowError, TypeError)` 統一回傳 `_empty_calibration_telemetry("unknown")`。
+  - `_open_calibration_report_fd(priv_fd)` 與 `_probe_calibration_telemetry()` 以 `dir_fd` 逐層開啟目錄（`O_RDONLY | O_DIRECTORY | O_NOFOLLOW`）與檔案（`O_RDONLY | O_NOFOLLOW`），以 `(st_dev, st_ino)` 確認 `priv_fd` 非 `repo_root`，以 `os.fstat(file_fd)` 驗證一般檔案與 1 MiB 上限後透過 `os.fdopen(file_fd, "r", encoding="utf-8")` 讀取，並於 `finally` 釋放所有開啟的 fd。
+- `tests/test_loop_ctl.sh`：
+  - 新增 `SC-10h`：驗證 `ece: 10**400` 與中間目錄 symlink（`.private/reports` 指向含有效報告之外部目錄）均回傳 exit 0、stderr 為空、`calibration_telemetry.state == "unknown"` 且全欄位為 `None`。
 
-## 2. 已驗證／未驗證
-- **已驗證**：
-  - `/bin/bash -n scripts/loop-ctl.sh tests/test_loop_ctl.sh` → exit 0（受測 SHA：`292f493429819c3894fe7cb7889a9f95efde7910`）
-  - `bash tests/test_loop_ctl.sh` → exit 0，109 passed, 0 failed（含 `SC-10`，`SC-09` 因未傳 `LOOP_CTL_AC_PYTHON` 略過）
-  - `LOOP_CTL_AC_PYTHON=/Users/eason/.cache/agent-context-py314-venv/bin/python bash tests/test_loop_ctl.sh` → exit 0，112 passed, 0 failed
-  - `bash scripts/loop-ctl.sh status --json` → exit 0，`pending_approvals.state == "zero"`、`rag-harness.pending_state == "zero"`、`kev-harness` 與 `mcts-dual-system` 均帶 `calibration_telemetry` 欄位，零 `/Users/` 外洩
-  - `bash scripts/loop-ctl.sh doctor --json` 與 `bash scripts/loop-ctl.sh dashboard --json` → exit 0，零 `/Users/` 外洩
+## 2. 本機實測 `bash scripts/loop-ctl.sh status --json` 輸出證據（已確認無 `/Users/` 外洩）
+```json
+{
+  "as_of": "2026-12-29",
+  "mode": "linked",
+  "ok": true,
+  "pending_approvals": {"count": 0, "reason": null, "state": "zero"},
+  "schema": "loop-status/1",
+  "subsystems": {
+    "agent-context": {
+      "available": true,
+      "conflict_count": 0,
+      "draft_candidate_count": 0,
+      "memory_lifecycle": "available",
+      "reason": null,
+      "stage": "As-Is",
+      "stale_count": 6,
+      "status": "available",
+      "total_entries": 8
+    },
+    "kev-harness": {
+      "available": true,
+      "calibration_telemetry": {
+        "abstain_rate": null,
+        "can_promote": null,
+        "ece": null,
+        "ece_max": null,
+        "human_approved": null,
+        "recommendation": null,
+        "sample_count": null,
+        "state": "unavailable",
+        "system1_calls_after_rollback": null
+      },
+      "l1_enabled": false,
+      "private_dir_mode": "unset",
+      "reason": null,
+      "stage": "To-Be/Shadow",
+      "status": "shadow"
+    },
+    "mcts-dual-system": {
+      "available": true,
+      "calibration_telemetry": {
+        "abstain_rate": null,
+        "can_promote": null,
+        "ece": null,
+        "ece_max": null,
+        "human_approved": null,
+        "recommendation": null,
+        "sample_count": null,
+        "state": "unavailable",
+        "system1_calls_after_rollback": null
+      },
+      "reason": null,
+      "stage": "To-Be/Shadow",
+      "status": "shadow"
+    },
+    "rag-harness": {
+      "available": true,
+      "pending_count": 0,
+      "pending_state": "zero",
+      "reason": null,
+      "stage": "As-Is",
+      "status": "available"
+    },
+    "workflow": {
+      "available": true,
+      "capabilities": {
+        "circuit_breaker": "available",
+        "pending_surface": "available",
+        "state_gate": "available",
+        "triage": "available"
+      },
+      "reason": null,
+      "stage": "As-Is",
+      "status": "available"
+    }
+  }
+}
+```
+- **唯讀沙盒差異說明**：若在唯讀沙盒環境執行 `status --json`，因沙盒阻擋存取 `~/.claude/docs/memories/approved` symlink 及預設家目錄資源，`agent-context` 會回報 `exit_3`（或 `unknown_exit_1`），`rag-harness` 會回報 `staging_dir_unavailable`；此為沙盒權限邊界所致，基準 SHA 亦同，非本次變更新增之回歸。
+
+## 3. 已驗證／未驗證
+- **已驗證**（受測 SHA：`468129a053eb582f4f2ffdb95ad21ebcdb2996b6`）：
+  - `/bin/bash -n scripts/loop-ctl.sh tests/test_loop_ctl.sh` → exit 0
+  - `bash tests/test_loop_ctl.sh` → exit 0（112 passed, 0 failed；未設 `LOOP_CTL_AC_PYTHON` 時略過 `SC-09`）
+  - `LOOP_CTL_AC_PYTHON=/Users/eason/.cache/agent-context-py314-venv/bin/python bash tests/test_loop_ctl.sh` → exit 0（115 passed, 0 failed）
+  - `bash scripts/loop-ctl.sh status --json` → exit 0，`pending_approvals.state == "zero"`、`rag-harness.pending_state == "zero"`、`agent-context.reason == null`、`agent-context.total_entries == 8`、零 `/Users/` 外洩
 - **未驗證**：
   - 跨倉整合驗收（`tests/test_wave1_integration.sh`、`tests/e2e/run.sh`）→ 依工作流留待整合者於合併階段分支後執行。
 
-## 3. 下一步
-1. 整合者針對受審 SHA `292f493429819c3894fe7cb7889a9f95efde7910` 呼叫唯讀審查者執行審查（基準為 `c073ce7ac0417a6f0f2dac2b3621d10f3d1252d0`）。
-2. 審查通過後依規劃書合併至整合分支並執行整合驗證。
+## 4. 下一步
+1. 整合者針對受審 SHA `468129a053eb582f4f2ffdb95ad21ebcdb2996b6` 呼叫唯讀審查者執行第 2 輪審查（基準為 `c073ce7ac0417a6f0f2dac2b3621d10f3d1252d0`）。
