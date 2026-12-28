@@ -48,6 +48,18 @@ flowchart TB
     L2 -.->|"推演軌跡留存"| PRIV
 ```
 
+### 五維度認知架構與 Wave 1 / Wave 2 分期實作
+
+依各模組落地階段，整個循環明確區分為 **Wave 1（M1–M10：`workflow`、`rag-harness`、`agent-context-mcp-server` 與 `scripts/loop-ctl.sh` 立即可落地）** 與 **Wave 2（M11–M14：`mcts-dual-system` 與 `kev-harness` 離線學習與切分閉環）**：
+
+| 認知維度 | 人腦對應 | 負責模組／實際入口 | 分期狀態與關鍵邊界 |
+|---|---|---|---|
+| **感受（Sensation / Salience / Pain）** | 突顯與痛覺警訊（規則護欄） | `workflow`：`l0-triage.py`、`l0-circuit-breaker.py` | **Wave 1 已上線**。`l0-triage.py` 依風險動態分流（`low -> fast`、`medium -> standard`、`high -> mcts`），高風險降級容忍上限 `triage_high_risk_downgrade_max == 0`（非法 `--force-route` 降級回傳 exit `2`）；`l0-circuit-breaker.py` 連續失敗 `3` 次即回傳 exit `1`、將 trace 寫至 `.scratch/`，且只建議 `abort_replan` 或 `escalate_mcts`（`executed_abort: false`，不自動中止）。 |
+| **學習（Learning）** | 前額葉推演 × 睡眠蒸餾 | `mcts-dual-system`（`--save-shadow-observations`、`export_kevh.py`）× `kev-harness`（`bridge_import.py`） | **Wave 2 離線管線已落地；線上 L1 仍鎖定**。`python -m mcts_engine run --save-shadow-observations` 經 `overlay.require_private_dir(..., strict=True)` 將有效 `Choice` 觀測寫入 `.private/`；`export_kevh.py` 產出 `distill-bridge/1` bundle 並由 `bridge_import.py` 執行四軸零洩漏切分（`train.jsonl`／`eval.jsonl`）。**注意：僅離線管線落地，線上 L1 流量仍受 `shadow_only: true` 與 `ECE <= 0.05` 門檻鎖定，未開放正式流量。** |
+| **經驗（Experience）** | 大腦皮質（團隊長期規範） | `rag-harness`：`rag_queue.py`；`workflow`：`pre-audit-pending.sh` | **Wave 1 已上線**。Approval Queue 提供 `rag_queue.py list\|show\|approve --confirm\|reject\|repair-index`；核准後進入 `promoted_index_pending`，須以 SQLite manifest 或 `--corpora-config` 執行原子多語料重建後才轉為 `promoted`（既有 `writeback.py` 與 `rag_draft.py` 契約不變）。`pre-audit-pending.sh` 以非阻擋四態（`N \| 0 \| unavailable \| unknown (<reason>)`）浮出待審數量。 |
+| **反射（Reflex）** | 快思考直覺反射（System 1） | `kev-harness`：`assert_l1()`、`KevhRedlineGuard` | **To-Be / Shadow**。L1 僅限 `WF-01/03/08/12/15`；`KevhRedlineGuard` 預設 `allow_unavailable=True` 以保留獨立執行相容性，跨倉整合與蒸餾匯出測試必須傳入 `--require-kevh` 強制驗證。 |
+| **記憶（Memory）** | 海馬迴（個人工作與情節記憶） | `agent-context-mcp-server`：`python -m agent_context.memory_lifecycle.cli` | **Wave 1 已上線**。提供唯讀過期（`TTL`）／衝突偵測與 `W001`–`W008` 草稿候選萃取（`--memory-dir`／`--memory-fixture`）；唯讀期零寫回、`auto_hint.mode: "off"` 鎖定，且嚴禁觸碰 `FORBIDDEN_WORKFLOW_MODULES`。 |
+
 ### 為什麼必須把知識分成「外圈 RAG」與「內圈本機記憶」？
 
 1. **所有權與生命週期不同**：
@@ -199,5 +211,67 @@ flowchart LR
    - **指定路徑但目錄不可用**（如目錄不存在、非目錄、符號連結或越界路徑）：一律 **fail-closed** 明確報錯並中止私密寫入，嚴禁降級寫入公開追蹤檔案或 `public_sample`。
    - **命令區分**：**純公開評測命令**（例如以 `KEV_HARNESS_PRIVATE_DIR=""` 執行 `kev-harness` 的 `scripts/run_all.sh --public` 公開驗收）會主動忽略 `.private/` 僅用公開樣本；**需要私密輸出的命令**（如軌跡落盤、蒸餾匯出、校準報告）若處於強制公開模式或私密目錄不可用，皆會 **fail-closed** 拒絕寫入，確保不污染公開追蹤檔案。
 4. **秒級回滾**：任一 L1 旁路異常時，設定 `KEVH_L1_ENABLED=0` 即可於秒級內全域關閉 L1 旁路，立即退回純 L2 流程。
+
+---
+
+## 7. 12 項可量測指標與反退化門檻（Wave 1 / Wave 2）
+
+跨倉認知機制採用 `workflow/teamwork-workflow/skill/config/thresholds.json` 與 `benchmark-contract.md` 作為單一基準契約，並由 `runner.py --metric <name> --fixture <path> [--thresholds <path>]` 執行離線驗收：
+
+- **空樣本與類別下限 fail-closed**：全域鎖定 `min_samples_per_class == 1`；當輸入 `samples` 為空或任一公式**分母 = 0** 時，一律 **fail-closed 回傳 exit `1`**，禁止回報偽 100% 或偽 `0`。
+- **不可放寬的高風險紅線**：`triage_high_risk_downgrade_max == 0` 與 `circuit_breaker_consecutive_failures == 3`；若試圖透過 `--thresholds` 放寬 `triage_high_risk_downgrade_max != 0`，立即以 exit `2` 拒絕。
+- **跨倉同步驗證**：`tests/test_threshold_sync.sh` 驗證 `workflow`、`rag-harness`、`agent-context-mcp-server`、`kev-harness`、`mcts-dual-system` 與本儲存庫間的 12 項門檻與 5 個 L1 節點清單完全一致。
+
+| # | 指標名稱 | 門檻條件 | 量測與分母定義 | 空樣本／違規處理 | 分期 |
+|---|---|---|---|---|---|
+| 1 | `triage_misroute_rate` | `<= 0.1`（`<= 0.10`）且 `triage_high_risk_downgrade_max == 0` | `predicted_risk != expected_risk` 筆數 / `len(samples)`；任一 `high` 降級為 `medium`/`low` 必敗 | 空樣本或降級 `> 0` → exit `1` | Wave 1 |
+| 2 | `circuit_breaker_false_positive_rate` | `<= 0.05` | 應維持不觸發（`expected_should_trip == false`）卻誤觸發比率 | 無負例或空樣本 → exit `1` | Wave 1 |
+| 3 | `approval_queue_surface_rate` | `== 1.0` | 待審草稿成功浮出數 / `expected_pending == true` 筆數 | 無待審分母 → exit `1` | Wave 1 |
+| 4 | `multi_corpus_rebuild_integrity` | `== 1.0` | 重建後完整保留且文件數相符語料數 / 應保留語料數 | 無應保留語料 → exit `1` | Wave 1 |
+| 5 | `stale_conflict_detection_recall` | `>= 0.9`（`>= 0.90`） | 正確檢出過期或衝突記憶數 / 應檢出筆數 | 無正例樣本 → exit `1` | Wave 1 |
+| 6 | `draft_candidate_valid_rate` | `>= 0.9`（`>= 0.90`） | 通過 `W001`–`W008` 規則候選數 / `len(samples)` | 空樣本 → exit `1` | Wave 1 |
+| 7 | `ece_calibrated` | `<= 0.05` | 非棄權預測之等寬分箱預期校準誤差（預設 10 箱） | 全數棄權或空樣本 → exit `1` | Wave 1–2 |
+| 8 | `abstain_rate` | `<= 0.35` | `abstained == true` 筆數 / `len(samples)` | 空樣本 → exit `1` | Wave 1–2 |
+| 9 | `system1_calls_after_rollback` | `== 0` | 回滾後觀測事件中 `system1_called == true` 次數（需具 `after_rollback == true` 觀測基數） | 無回滾後觀測事件 → exit `1` | Wave 1–2 |
+| 10 | `shadow_obs_persistence_rate` | `== 1.0` | 成功落盤 `.private/` 觀測數 / **有效 `Choice` 觀測列（`expected_persisted == true`）** | 無有效觀測列 → exit `1` | Wave 2 |
+| 11 | `distill_bridge_schema_pass_rate` | `== 1.0` | 通過 `distill-bridge/1` Schema 驗證紀錄數 / `len(samples)` | 空樣本 → exit `1` | Wave 2 |
+| 12 | `split_zero_leakage` | `== true` | `train` 與 `eval` 皆非空且群組識別碼交集為 `0` | 任一集合為空或重疊 → exit `1` | Wave 2 |
+
+---
+
+## 8. 統一總控 `scripts/loop-ctl.sh`、離線驗收與退出碼契約
+
+### 統一總控 `scripts/loop-ctl.sh`
+
+[`scripts/loop-ctl.sh`](../scripts/loop-ctl.sh) 提供唯讀控制面與零外部 CDN 單頁 HTML 儀表板（支援 macOS `/bin/bash` 3.2+ 與 Python 3.9+ 標準函式庫）：
+
+- `scripts/loop-ctl.sh status [--json] [--no-link]`：唯讀聚合五個專案的認知狀態與健康摘要。
+- `scripts/loop-ctl.sh doctor [--json] [--no-link]`：唯讀檢查必要腳本與入口檔案是否存在及可讀。
+- `scripts/loop-ctl.sh pending [--json] [--no-link]`：依 `Pending RAG Approvals` 四態契約（`N`、`0`、`unavailable`、`unknown (<reason>)`）非阻擋回報待審數量。
+- `scripts/loop-ctl.sh dashboard --out .scratch/dash.html [--json] [--no-link]`：產出零外部 CDN 的離線單頁 HTML 認知儀表板（並自動遮罩本機路徑；`--out` 指向 `/tmp` 或 `.private` 時強制以 exit `2` 阻擋）。
+- 支援 `--no-link`（獨立運作，不讀取同層 repo 或 `roles.conf`）、`--as-of <YYYY-MM-DD>` 及 `--workflow-root`／`--rag-root`／`--ac-root`／`--kevh-root`／`--mcts-root`／`--staging-dir`／`--rag-db`／`--ac-python` 等路徑覆寫旗標。
+
+### 離線回歸與跨倉端到端驗收入口
+
+| 驗收套件 | 涵蓋範圍 | 執行指令 |
+|---|---|---|
+| 文件契約測試 | `docs/architecture.md`、`docs/installation.md`、`README.md` 契約與安裝說明檢查 | `bash tests/test_docs_architecture_contract.sh && bash tests/test_docs_install_flow.sh` |
+| 總控與儀表板測試 | `scripts/loop-ctl.sh` 四子命令、四態契約、`--no-link` 與路徑隔離 | `bash tests/test_loop_ctl.sh` |
+| 紅線不變量測試 | INV-01～INV-05（L0 永不下放、Approval Queue、唯讀零寫回、`.private/`、`KevhRedlineGuard`） | `bash tests/test_redline_invariants.sh` |
+| Wave 1 跨倉整合 | `workflow` + `rag-harness` + `agent-context-mcp-server` Approval Queue 閉環與回歸鏈 | `bash tests/test_wave1_integration.sh` |
+| Wave 2 跨六倉 E2E | M14 六階段端到端鏈路（分流熔斷 → 記憶萃取 → 審核重建 → 影子落盤 → 蒸餾橋接與零洩漏切分 → `--no-link`） | `bash tests/e2e/run.sh` |
+| 指標與節點防漂移 | 12 項指標門檻、`thresholds.json` 與 5 個 L1 節點跨六倉一致性及反假綠驗證 | `bash tests/test_threshold_sync.sh` |
+
+### 統一退出碼契約（`0/1/2/3/4/64`）
+
+各模組 CLI、L0 閘門與 `metrics/runner.py` 採用一致退出碼語意（完整排錯對照見 [健康檢查、排錯與安全卸載](troubleshooting.md)）：
+
+- `0`：成功通過（含 `loop-ctl.sh` 正常降級與 `pre-audit-pending.sh` 四態非阻擋浮出）。
+- `1`：驗證失敗、紅線指標未達門檻、高風險降級 `> 0`、連續失敗熔斷（`l0-circuit-breaker.py`），或空樣本／分母為 `0` 的 **fail-closed** 拒絕。
+- `2`：硬安全／邊界阻擋（如 `l0-triage.py --force-route` 非法降級、`--out` 寫入 `/tmp` 或 `.private`、試圖放寬 `triage_high_risk_downgrade_max != 0`）或必要資源不可用。
+- `3`：輸入檔案解析失敗（非合法 UTF-8／JSON 格式損毀）、Profile 違規或禁用的系統 Python。
+- `4`：安全護欄攔截或設定錯誤（MCP 註冊衝突、禁用 `--resume`／可寫旗標、路徑穿越或非法契約參數）。
+- `64`：CLI 用法錯誤（未知子命令、互斥參數衝突或對 `agent-context workflow` 呼叫 `sentinel`）。
+- 註：`wf-dispatch.sh` 遇 `readonly_cli=unverified`（如 `agy`）切換 `host-subtask` 隔離時額外回傳 `5`。
 
 下一步：前往 [完整安裝與多 Agent 配置指南](installation.md) 完成基礎環境建置。
