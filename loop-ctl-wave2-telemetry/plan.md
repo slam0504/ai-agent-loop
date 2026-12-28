@@ -14,4 +14,4 @@
 - **自動化驗收指令**：
   - `bash -n scripts/loop-ctl.sh tests/test_loop_ctl.sh`
   - `bash tests/test_loop_ctl.sh`
-  - `bash scripts/loop-ctl.sh status --json`（本機實測 `pending_state: zero`、`agent-context` `reason: null`、`mcts-dual-system` / `kev-harness` 含 `calibration_telemetry` 欄位且無 `/Users/` 外洩）
+  - `bash scripts/loop-ctl.sh status --json`（本機非唯讀沙盒環境實測 `pending_state: "zero"`、`agent-context.reason: null`、`mcts-dual-system`／`kev-harness` 含 `calibration_telemetry` 欄位且無 `/Users/` 外洩；註：嚴格唯讀沙盒中 SQLite 讀取 `rag.sqlite` 會因 `disk I/O error` 使 `agent-context` 回報 `exit_3`，屬基準版本既有沙盒限制，非本次回歸，唯讀審查時可以 `pending_state: "zero"`、8 組 JSON 無路徑外洩及基準對照核驗）
