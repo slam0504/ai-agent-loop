@@ -401,7 +401,7 @@ PY
 pass_case "SC-05b: all missing graceful degradation verified"
 
 # ============================================================================
-# SC-06: Offline single-page HTML dashboard (zero http/https, zero /Users/)
+# SC-06: Offline single-page Cyberpunk Neural HUD v2 (zero external assets, zero /Users/)
 # ============================================================================
 DASH_HTML="${WORK_TMP}/dashboard.html"
 MOCK_PENDING_MODE="count" run_capture \
@@ -425,8 +425,9 @@ else
   pass_case "SC-06: dashboard HTML has zero http(s):// external resources"
 fi
 
-python3 -B - "$DASH_HTML" "${WORK_TMP}/sc06_dash.out" <<'PY'
-import json, re, sys
+python3 -B - "$DASH_HTML" "${WORK_TMP}/sc06_dash.out" "${REPO_ROOT}/scripts/loop_dashboard_hud.py" <<'PY'
+import importlib.util, json, re, sys
+
 html_text = open(sys.argv[1], encoding="utf-8").read()
 for token in (
     "<!DOCTYPE html>",
@@ -445,11 +446,13 @@ for token in (
     "#00f0ff",
     "#ff2a85",
     "#fcee0a",
-    # HUD effects
+    # HUD effects & SVG topology
     "clip-path",
     "repeating-linear-gradient",
     "box-shadow",
     "text-shadow",
+    '<pattern id="shadow-hatch"',
+    "<svg",
     # Offline cyber font stack
     "Michroma",
     "Orbitron",
@@ -461,8 +464,16 @@ for token in (
     "SYS://01",
     "QUEUE://02",
     "NODES://03",
+    "X:042 Y:118",
+    "MEM_ALLOC // 0x7F",
 ):
     assert token in html_text, f"missing {token} in HTML"
+
+# Verify scanlines and vignette both enforce pointer-events: none
+for overlay_cls in ("scanlines", "vignette"):
+    m_ov = re.search(rf"\.{overlay_cls}\s*\{{([^}}]*)\}}", html_text, re.DOTALL)
+    assert m_ov is not None, f"missing .{overlay_cls} CSS rule"
+    assert "pointer-events: none" in m_ov.group(1), f".{overlay_cls} missing pointer-events: none"
 
 reduced_start = re.search(r"@media\s*\(\s*prefers-reduced-motion\s*:\s*reduce\s*\)\s*\{", html_text)
 assert reduced_start is not None, "missing @media (prefers-reduced-motion: reduce) block"
@@ -480,20 +491,474 @@ for idx in range(reduced_start.end() - 1, len(html_text)):
 assert block_end is not None, "unclosed @media (prefers-reduced-motion: reduce) block"
 reduced_block = html_text[reduced_start.end():block_end]
 assert "animation: none" in reduced_block, "missing animation: none inside prefers-reduced-motion block"
+assert "transition: none" in reduced_block, "missing transition: none inside prefers-reduced-motion block"
 
 lower_html = html_text.lower()
-for forbidden in ("<link", "@import", "<script", "url(http", "http://", "https://"):
+assert lower_html.count("<script") == 2, f"expected exactly 2 <script blocks, got {lower_html.count('<script')}"
+for forbidden in ("<link", "@import", "<script src", "url(http", "http://", "https://", "eval(", "new function"):
     assert forbidden not in lower_html, f"forbidden external/injection token found: {forbidden}"
+
+snap_match = re.search(
+    r'<script\s+id="hud-snapshot"\s+type="application/json">(.*?)</script>',
+    html_text,
+    re.DOTALL,
+)
+assert snap_match is not None, "missing <script id='hud-snapshot' type='application/json'> block"
+snap = json.loads(snap_match.group(1))
+for key in ("mode", "as_of", "subsystems", "pending", "dimensions"):
+    assert key in snap, f"missing {key} in hud-snapshot JSON"
 
 payload = json.load(open(sys.argv[2], encoding="utf-8"))
 assert payload["schema"] == "loop-dashboard/1"
 assert payload["written"] is True
 assert payload["out_name"] == "dashboard.html"
 assert len(payload["dimensions"]) == 5
-PY
-pass_case "SC-06: dashboard HTML content, Night City HUD tokens & JSON verified"
 
-# SC-06b: XSS escaping test (CLI end-to-end + _render_dashboard_html direct unit check)
+# Direct unit checks on loop_dashboard_hud.render_neural_hud_html
+spec = importlib.util.spec_from_file_location("loop_dashboard_hud", sys.argv[3])
+assert spec is not None and spec.loader is not None
+hud_mod = importlib.util.module_from_spec(spec)
+sys.modules["loop_dashboard_hud"] = hud_mod
+spec.loader.exec_module(hud_mod)
+
+def _mk_payload(stale_count, pending_state, pending_count):
+    subs = {
+        "workflow": {"stage": "As-Is", "status": "available", "available": True, "reason": None, "capabilities": {}},
+        "rag-harness": {"stage": "As-Is", "status": "available", "available": True, "reason": None, "pending_state": pending_state, "pending_count": pending_count},
+        "agent-context": {"stage": "As-Is", "status": "available", "available": True, "reason": None, "memory_lifecycle": "available", "stale_count": stale_count, "conflict_count": 0, "draft_candidate_count": 0, "total_entries": 10},
+        "kev-harness": {"stage": "To-Be/Shadow", "status": "shadow", "available": True, "reason": "shadow_ready", "l1_enabled": False, "private_dir_mode": "UNSET"},
+        "mcts-dual-system": {"stage": "To-Be/Shadow", "status": "shadow", "available": True, "reason": "shadow_ready"},
+    }
+    return {
+        "mode": "linked",
+        "as_of": "2026-12-27",
+        "subsystems": subs,
+        "pending": {
+            "state": pending_state,
+            "count": pending_count,
+            "reason": "probe_unavailable" if pending_state == "unknown" else "",
+            "line": f"Pending RAG Approvals: {pending_count if pending_count is not None else pending_state}",
+            "source": "mock",
+        },
+        "dimensions": [
+            {"id": "perception", "zh": "感受", "en": "Perception & Routing", "repo": "workflow", "stage": "As-Is", "status": "available", "summary": "ok"},
+            {"id": "memory", "zh": "記憶", "en": "Dual-Layer Memory", "repo": "rag-harness + agent-context", "stage": "As-Is", "status": "available", "summary": "ok"},
+            {"id": "reflection", "zh": "反射", "en": "System 1 Intuition", "repo": "kev-harness", "stage": "To-Be/Shadow", "status": "shadow", "summary": "shadow"},
+            {"id": "experience", "zh": "經驗", "en": "Lifecycle & Approvals", "repo": "agent-context + rag-harness", "stage": "As-Is", "status": "available", "summary": f"stale={stale_count}"},
+            {"id": "learning", "zh": "學習", "en": "System 2 MCTS & Distillation", "repo": "mcts-dual-system", "stage": "To-Be/Shadow", "status": "shadow", "summary": "shadow"},
+        ],
+    }
+
+# Exact amber stale segments in BOTH topology SVG and inspector for stale=0, 6, 11, 61, None
+def _assert_stale_counts(rendered_html, expected_count, label):
+    svg_m = re.search(r'<svg\s+class="neural-svg"[^>]*>(.*?)</svg>', rendered_html, re.DOTALL)
+    assert svg_m is not None, f"{label}: missing neural-svg"
+    insp_m = re.search(r'<div\s+id="insp-visual"[^>]*>(.*?)</div>\s*<dl\s+id="insp-metrics"', rendered_html, re.DOTALL)
+    assert insp_m is not None, f"{label}: missing insp-visual"
+    svg_stale = svg_m.group(1).count('data-seg="stale"')
+    insp_stale = insp_m.group(1).count('data-seg="stale"')
+    assert svg_stale == expected_count, f"{label}: expected {expected_count} topology data-seg='stale', got {svg_stale}"
+    assert insp_stale == expected_count, f"{label}: expected {expected_count} inspector data-seg='stale', got {insp_stale}"
+
+for count in (0, 6, 11, 61):
+    stale_html = hud_mod.render_neural_hud_html(_mk_payload(count, "zero", 0))
+    _assert_stale_counts(stale_html, count, f"stale={count}")
+    assert "/Users/" not in stale_html and "/home/" not in stale_html, f"host path leaked in stale={count} render"
+
+# 3-state pending ticker checks: zero -> NOMINAL, count=2 -> ALERT, unknown -> UNKNOWN (never faked as 0)
+zero_html = hud_mod.render_neural_hud_html(_mk_payload(0, "zero", 0))
+assert "STATUS: NOMINAL" in zero_html and "ticker-nominal" in zero_html, "zero state must show NOMINAL"
+
+alert_html = hud_mod.render_neural_hud_html(_mk_payload(0, "count", 2))
+assert "ALERT: 2 PENDING APPROVAL(S)" in alert_html and "ticker-alert" in alert_html, "count=2 state must show ALERT"
+
+unk_html = hud_mod.render_neural_hud_html(_mk_payload(None, "unknown", None))
+_assert_stale_counts(unk_html, 0, "stale=None")
+assert "STALE: UNKNOWN" in unk_html, "stale=None must display STALE: UNKNOWN"
+assert "STATUS: UNKNOWN" in unk_html and "ticker-unknown" in unk_html, "unknown state must show UNKNOWN"
+assert "STATUS: NOMINAL" not in unk_html, "unknown state must not fake NOMINAL"
+assert "PENDING RAG APPROVALS: [ <strong>UNKNOWN</strong> ]" in unk_html, "unknown ticker count must display UNKNOWN, not 0"
+
+# Verify audit_cmd in hud-snapshot has no fictional flags, leaks no host paths, and redacts absolute overrides as <path>
+for dim in snap["dimensions"]:
+    cmd = dim.get("audit_cmd", "")
+    assert cmd.startswith("bash scripts/loop-ctl.sh "), f"unexpected audit_cmd: {cmd}"
+    assert "/Users/" not in cmd and "/home/" not in cmd, f"host path leaked into audit_cmd: {cmd}"
+    assert "--workflow-root <path>" in cmd and "--rag-root <path>" in cmd, (
+        f"expected redacted <path> overrides in audit_cmd: {cmd}"
+    )
+    assert "snapshot.overrides: host absolute paths redacted as <path>" in dim.get("audit_logs", []), (
+        f"missing snapshot.overrides redaction notice in audit_logs for {dim.get('id')}"
+    )
+    for bad_flag in ("--subsystem", "--read-only"):
+        assert bad_flag not in cmd, f"fictional CLI flag {bad_flag} found in audit_cmd: {cmd}"
+PY
+pass_case "SC-06: dashboard HTML content, Night City HUD v2 tokens, snapshot JSON & unit checks verified"
+
+# Verify no-link dashboard embeds verbatim --no-link console commands whose JSON output matches snapshot
+DASH_NOLINK_HTML="${WORK_TMP}/dashboard_nolink.html"
+run_capture "${WORK_TMP}/sc06_nolink.out" "${WORK_TMP}/sc06_nolink.err" \
+  /bin/bash "$LOOP_CTL" dashboard --no-link --out "$DASH_NOLINK_HTML" --json
+assert_exit_code "SC-06: dashboard --no-link --out --json" 0 "$LAST_RC"
+
+SC06_CMDS=$(python3 -B - "$DASH_NOLINK_HTML" <<'PY'
+import json, re, sys
+html_text = open(sys.argv[1], encoding="utf-8").read()
+snap_match = re.search(
+    r'<script\s+id="hud-snapshot"\s+type="application/json">(.*?)</script>',
+    html_text,
+    re.DOTALL,
+)
+snap = json.loads(snap_match.group(1))
+assert snap["mode"] == "no-link", snap["mode"]
+seen = []
+for entry in snap.get("audit_feed", []):
+    if entry.get("kind") == "cmd":
+        cmd = entry.get("text", "")
+        if cmd and cmd not in seen:
+            seen.append(cmd)
+for dim in snap.get("dimensions", []):
+    cmd = dim.get("audit_cmd", "")
+    if cmd and cmd not in seen:
+        seen.append(cmd)
+for cmd in seen:
+    assert "--no-link" in cmd, f"no-link snapshot command missing --no-link: {cmd}"
+    print(cmd)
+PY
+)
+SC06_CMD_IDX=0
+while IFS= read -r raw_cmd; do
+  [ -z "$raw_cmd" ] && continue
+  SC06_CMD_IDX=$((SC06_CMD_IDX + 1))
+  case "$raw_cmd" in
+    "bash scripts/loop-ctl.sh "*)
+      sub_args="${raw_cmd#bash scripts/loop-ctl.sh }"
+      read -r -a arg_arr <<< "$sub_args"
+      run_capture "${WORK_TMP}/sc06_cmd_${SC06_CMD_IDX}.out" "${WORK_TMP}/sc06_cmd_${SC06_CMD_IDX}.err" \
+        /bin/bash "$LOOP_CTL" "${arg_arr[@]}"
+      assert_exit_code "SC-06: verbatim audit_cmd (${sub_args})" 0 "$LAST_RC"
+      python3 -B - "${WORK_TMP}/sc06_cmd_${SC06_CMD_IDX}.out" "$sub_args" <<'PY'
+import json, sys
+out = json.loads(open(sys.argv[1], encoding="utf-8").read())
+sub_args = sys.argv[2]
+assert out["mode"] == "no-link", (sub_args, out.get("mode"))
+if sub_args.startswith("pending"):
+    pa = out["pending_approvals"]
+    assert pa["state"] == "unavailable" and pa["count"] is None, pa
+PY
+      ;;
+    *)
+      fail_case "SC-06: audit_cmd must invoke bash scripts/loop-ctl.sh, got: ${raw_cmd}"
+      ;;
+  esac
+done <<EOF
+${SC06_CMDS}
+EOF
+if [ "$SC06_CMD_IDX" -ge 3 ]; then
+  pass_case "SC-06: all ${SC06_CMD_IDX} verbatim no-link hud-snapshot commands executed exit 0 and matched snapshot"
+else
+  fail_case "SC-06: expected at least 3 unique terminal commands in hud-snapshot, got ${SC06_CMD_IDX}"
+fi
+
+# Verify linked-mode custom source overrides (relative paths preserved, /nonexistent redacted, verbatim audit_cmd matches snapshot)
+SC06_ORIG_PWD="$(pwd -P)"
+cd "$REPO_ROOT"
+LOOP_CTL_DISABLE_SIBLING_AUTODISCOVER=1 WORKFLOW_CONFIG="/nonexistent/roles.conf" MOCK_PENDING_MODE="count" run_capture \
+  "${WORK_TMP}/sc06_linked_adv.out" "${WORK_TMP}/sc06_linked_adv.err" \
+  /bin/bash "$LOOP_CTL" dashboard --json \
+  --workflow-root tests/fixtures/loop_ctl/mock_workflow \
+  --rag-root tests/fixtures/loop_ctl/mock_rag \
+  --ac-root /nonexistent \
+  --kevh-root /nonexistent \
+  --mcts-root /nonexistent
+assert_exit_code "SC-06: linked custom sources dashboard --json" 0 "$LAST_RC"
+assert_no_host_path_leak "SC-06: linked custom sources stdout" "${WORK_TMP}/sc06_linked_adv.out"
+
+SC06_EXP_CMD=$(python3 -B - "${WORK_TMP}/sc06_linked_adv.out" "${WORK_TMP}/sc06_linked_adv.html" <<'PY'
+import json, re, sys
+dash = json.load(open(sys.argv[1], encoding="utf-8"))
+assert dash["mode"] == "linked", dash["mode"]
+assert dash["pending_approvals"]["state"] == "count", dash["pending_approvals"]
+assert dash["pending_approvals"]["count"] == 2, dash["pending_approvals"]
+
+html_text = dash["html"]
+open(sys.argv[2], "w", encoding="utf-8").write(html_text)
+assert "/Users/" not in html_text and "/home/" not in html_text, "host path leaked in linked HTML"
+assert "/nonexistent" not in html_text, "raw /nonexistent leaked in linked HTML"
+
+snap_match = re.search(
+    r'<script\s+id="hud-snapshot"\s+type="application/json">(.*?)</script>',
+    html_text,
+    re.DOTALL,
+)
+assert snap_match is not None, "missing hud-snapshot in linked HTML"
+snap = json.loads(snap_match.group(1))
+assert snap["mode"] == "linked", snap["mode"]
+dims = {d["id"]: d for d in snap["dimensions"]}
+
+exp = dims["experience"]
+exp_cmd = exp["audit_cmd"]
+assert "--workflow-root tests/fixtures/loop_ctl/mock_workflow" in exp_cmd, exp_cmd
+assert "--rag-root tests/fixtures/loop_ctl/mock_rag" in exp_cmd, exp_cmd
+assert "/nonexistent" not in exp_cmd and "<path>" not in exp_cmd, exp_cmd
+assert "snapshot.overrides: host absolute paths redacted as <path>" not in exp.get("audit_logs", []), exp
+
+for did in ("perception", "reflection", "memory", "learning"):
+    d = dims[did]
+    assert "--ac-root <path>" in d["audit_cmd"], (did, d["audit_cmd"])
+    assert "/nonexistent" not in d["audit_cmd"], (did, d["audit_cmd"])
+    assert "snapshot.overrides: host absolute paths redacted as <path>" in d.get("audit_logs", []), (did, d)
+
+print(exp_cmd)
+PY
+)
+assert_no_host_path_leak "SC-06: linked custom sources html" "${WORK_TMP}/sc06_linked_adv.html"
+
+case "$SC06_EXP_CMD" in
+  "bash scripts/loop-ctl.sh "*)
+    exp_sub_args="${SC06_EXP_CMD#bash scripts/loop-ctl.sh }"
+    read -r -a exp_arg_arr <<< "$exp_sub_args"
+    LOOP_CTL_DISABLE_SIBLING_AUTODISCOVER=1 WORKFLOW_CONFIG="/nonexistent/roles.conf" MOCK_PENDING_MODE="count" run_capture \
+      "${WORK_TMP}/sc06_linked_exp_cmd.out" "${WORK_TMP}/sc06_linked_exp_cmd.err" \
+      /bin/bash "$LOOP_CTL" "${exp_arg_arr[@]}"
+    assert_exit_code "SC-06: verbatim linked experience audit_cmd" 0 "$LAST_RC"
+    assert_no_host_path_leak "SC-06: verbatim linked experience audit_cmd stdout" "${WORK_TMP}/sc06_linked_exp_cmd.out"
+    python3 -B - "${WORK_TMP}/sc06_linked_exp_cmd.out" <<'PY'
+import json, sys
+out = json.load(open(sys.argv[1], encoding="utf-8"))
+assert out["mode"] == "linked", out
+pa = out["pending_approvals"]
+assert pa["state"] == "count" and pa["count"] == 2, pa
+PY
+    pass_case "SC-06: linked custom sources verbatim experience audit_cmd executed exit 0 and matched snapshot"
+    ;;
+  *)
+    fail_case "SC-06: unexpected linked experience audit_cmd: ${SC06_EXP_CMD}"
+    ;;
+esac
+cd "$SC06_ORIG_PWD"
+
+if command -v node >/dev/null 2>&1; then
+  if python3 -B - "$DASH_HTML" <<'PY' | node --check -
+import re, sys
+html_text = open(sys.argv[1], encoding="utf-8").read()
+scripts = re.findall(r"<script([^>]*)>(.*?)</script>", html_text, re.DOTALL)
+assert len(scripts) == 2, f"expected 2 <script> tags, got {len(scripts)}"
+sys.stdout.write(scripts[1][1])
+PY
+  then
+    pass_case "SC-06: inline ES6 script syntax verified via node --check -"
+  else
+    fail_case "SC-06: inline ES6 script failed node --check -"
+  fi
+
+  if python3 -B - "$DASH_HTML" <<'PY' | node -
+import json, re, sys
+html_text = open(sys.argv[1], encoding="utf-8").read()
+snap_match = re.search(
+    r'<script\s+id="hud-snapshot"\s+type="application/json">(.*?)</script>',
+    html_text,
+    re.DOTALL,
+)
+scripts = re.findall(r"<script([^>]*)>(.*?)</script>", html_text, re.DOTALL)
+assert snap_match is not None and len(scripts) == 2
+shim_prefix = r"""
+const assert = require("assert");
+const snapJson = """ + json.dumps(snap_match.group(1)) + r""";
+const snapObj = JSON.parse(snapJson);
+
+class ClassList {
+  constructor(el) { this.el = el; this.set = new Set(); }
+  _sync() { this.el._className = Array.from(this.set).join(" "); }
+  add(c) { this.set.add(c); this._sync(); }
+  remove(c) { this.set.delete(c); this._sync(); }
+  toggle(c, force) {
+    const on = force === undefined ? !this.set.has(c) : Boolean(force);
+    if (on) this.set.add(c); else this.set.delete(c);
+    this._sync();
+    return on;
+  }
+  contains(c) { return this.set.has(c); }
+}
+
+class FakeEl {
+  constructor(tag, id, cls, attrs) {
+    this.tagName = String(tag || "div").toUpperCase();
+    this.id = id || "";
+    this._className = cls || "";
+    this.classList = new ClassList(this);
+    if (cls) cls.split(/\s+/).filter(Boolean).forEach((c) => this.classList.add(c));
+    this.attrs = Object.assign({}, attrs || {});
+    this.children = [];
+    this.listeners = {};
+    this._textContent = "";
+    this.scrollTop = 0;
+    this.scrollHeight = 100;
+  }
+  get className() { return this._className; }
+  set className(v) {
+    this._className = String(v || "");
+    this.classList.set = new Set(this._className.split(/\s+/).filter(Boolean));
+  }
+  get firstChild() { return this.children[0] || null; }
+  appendChild(ch) { this.children.push(ch); return ch; }
+  removeChild(ch) {
+    const idx = this.children.indexOf(ch);
+    if (idx >= 0) this.children.splice(idx, 1);
+    return ch;
+  }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; }
+  addEventListener(type, fn) {
+    if (!this.listeners[type]) this.listeners[type] = [];
+    this.listeners[type].push(fn);
+  }
+  trigger(type, ev) {
+    (this.listeners[type] || []).forEach((fn) => fn(ev || {}));
+  }
+  querySelectorAll(sel) {
+    const out = [];
+    const cls = sel.startsWith(".") ? sel.slice(1) : null;
+    const walk = (node) => {
+      node.children.forEach((c) => {
+        if (cls && c.classList.contains(cls)) out.push(c);
+        walk(c);
+      });
+    };
+    walk(this);
+    return out;
+  }
+  get textContent() {
+    if (this.children.length === 0) return this._textContent;
+    return this._textContent + this.children.map((c) => c.textContent).join(" ");
+  }
+  set textContent(v) {
+    this._textContent = String(v);
+    this.children = [];
+  }
+  get innerHTML() { throw new Error("forbidden innerHTML read"); }
+  set innerHTML(_v) { throw new Error("forbidden innerHTML write"); }
+}
+
+const byId = {};
+const reg = (el) => { if (el.id) byId[el.id] = el; return el; };
+
+const snapEl = reg(new FakeEl("script", "hud-snapshot"));
+snapEl.textContent = snapJson;
+const deck = new FakeEl("div", "", "command-deck", { "data-mode": "all" });
+const inspTarget = reg(new FakeEl("h2", "insp-target"));
+const inspStatus = reg(new FakeEl("span", "insp-status"));
+const inspRepo = reg(new FakeEl("code", "insp-repo"));
+const inspStage = reg(new FakeEl("strong", "insp-stage"));
+const inspVisual = reg(new FakeEl("div", "insp-visual"));
+const inspMetrics = reg(new FakeEl("dl", "insp-metrics"));
+const inspSummary = reg(new FakeEl("p", "insp-summary"));
+const inspAnomalies = reg(new FakeEl("ul", "insp-anomalies"));
+const auditLog = reg(new FakeEl("div", "audit-log"));
+
+const topoNodes = snapObj.dimensions.map((d) => new FakeEl("g", "", "topo-node", { "data-node-id": d.id }));
+const topoEdges = (snapObj.edges || []).map((e) => new FakeEl("g", "", "topo-edge", { "data-from": e.from, "data-to": e.to }));
+const stripCards = snapObj.dimensions.map((d) => new FakeEl("article", "", "dim-strip-card", { "data-node-id": d.id }));
+const modeBtns = ["all", "as-is", "shadow"].map((m) => new FakeEl("button", "", "mode-btn", { "data-filter": m }));
+
+global.window = {
+  matchMedia: () => ({ matches: true }),
+  setInterval: () => 1,
+  clearInterval: () => {}
+};
+global.document = {
+  getElementById: (id) => byId[id] || null,
+  querySelector: (sel) => (sel === ".command-deck" ? deck : null),
+  querySelectorAll: (sel) => {
+    if (sel === ".topo-node") return topoNodes;
+    if (sel === ".topo-edge") return topoEdges;
+    if (sel === ".dim-strip-card") return stripCards;
+    if (sel === ".mode-btn") return modeBtns;
+    return [];
+  },
+  createElement: (tag) => new FakeEl(tag)
+};
+"""
+verify_suffix = r"""
+assert.strictEqual(topoNodes.length, 5, "expected 5 topoNodes");
+const expectedTokens = {
+  perception: ["CIRCUIT BREAKERS", "triage", "circuit_breaker", "state_gate"],
+  memory: ["DUAL MEMORY BUFFER", "L-RAG", "L-AC", "SYNC HEARTBEAT"],
+  reflection: ["SLEEP PULSE", "L1_ENABLED", "PRIVATE_DIR"],
+  experience: ["HEALTH GAUGE"],
+  learning: ["MCTS SEARCH TREE", "Root", "System 2 Expansion", "Sleep Distillation Shadow"]
+};
+topoNodes.forEach((node) => {
+  const id = node.getAttribute("data-node-id");
+  node.trigger("click");
+  assert(
+    inspVisual.children.length >= 1,
+    `node ${id}: expected insp-visual children >= 1, got ${inspVisual.children.length}`
+  );
+  const txt = inspVisual.textContent;
+  (expectedTokens[id] || []).forEach((tok) => {
+    assert(txt.includes(tok), `node ${id}: missing '${tok}' in inspVisual text: ${txt}`);
+  });
+});
+
+// Keyboard activation (Enter / Space) on topoNodes and stripCards
+const percNode = topoNodes.find((n) => n.getAttribute("data-node-id") === "perception");
+let enterPrevented = false;
+percNode.trigger("keydown", { key: "Enter", preventDefault: () => { enterPrevented = true; } });
+assert.strictEqual(enterPrevented, true, "Enter on topoNode must call preventDefault");
+assert(inspTarget.textContent.includes("Perception & Routing"), "Enter on perception must update inspector");
+assert(inspVisual.textContent.includes("CIRCUIT BREAKERS"), "Enter on perception must render micro-viz");
+
+const memCard = stripCards.find((c) => c.getAttribute("data-node-id") === "memory");
+let spacePrevented = false;
+memCard.trigger("keydown", { key: " ", preventDefault: () => { spacePrevented = true; } });
+assert.strictEqual(spacePrevented, true, "Space on stripCard must call preventDefault");
+assert(inspTarget.textContent.includes("Dual-Layer Memory"), "Space on memory card must update inspector");
+assert(inspVisual.textContent.includes("DUAL MEMORY BUFFER"), "Space on memory card must render micro-viz");
+
+// Mode switch buttons (ALL / AS-IS / SHADOW)
+const findModeBtn = (f) => modeBtns.find((b) => b.getAttribute("data-filter") === f);
+["as-is", "shadow", "all"].forEach((targetMode) => {
+  const btn = findModeBtn(targetMode);
+  btn.trigger("click");
+  assert.strictEqual(deck.getAttribute("data-mode"), targetMode, `deck data-mode must become ${targetMode}`);
+  modeBtns.forEach((b) => {
+    const active = b === btn;
+    assert.strictEqual(b.classList.contains("is-active"), active, `modeBtn ${b.getAttribute("data-filter")} is-active`);
+    assert.strictEqual(b.getAttribute("aria-selected"), active ? "true" : "false");
+    assert.strictEqual(b.getAttribute("aria-pressed"), active ? "true" : "false");
+  });
+});
+
+// Hover highlighting (mouseenter / mouseleave)
+percNode.trigger("mouseenter");
+const learnNode = topoNodes.find((n) => n.getAttribute("data-node-id") === "learning");
+assert(learnNode.classList.contains("is-dimmed"), "unrelated node learning must be dimmed when hovering perception");
+assert(!percNode.classList.contains("is-dimmed"), "hovered node perception must not be dimmed");
+topoEdges.forEach((edge) => {
+  const hit = edge.getAttribute("data-from") === "perception" || edge.getAttribute("data-to") === "perception";
+  assert.strictEqual(edge.classList.contains("is-connected"), hit, "connected edge highlight mismatch");
+  assert.strictEqual(edge.classList.contains("is-dimmed"), !hit, "unrelated edge dim mismatch");
+});
+percNode.trigger("mouseleave");
+topoNodes.forEach((n) => assert(!n.classList.contains("is-dimmed"), "mouseleave must clear node dim"));
+topoEdges.forEach((e) => {
+  assert(!e.classList.contains("is-dimmed"), "mouseleave must clear edge dim");
+  assert(!e.classList.contains("is-connected"), "mouseleave must clear edge highlight");
+});
+"""
+sys.stdout.write(shim_prefix + "\n" + scripts[1][1] + "\n" + verify_suffix)
+PY
+  then
+    pass_case "SC-06: inline ES6 DOM shim verified all 5 node clicks render non-empty inspector micro-viz"
+  else
+    fail_case "SC-06: inline ES6 DOM shim test failed"
+  fi
+else
+  printf '[SKIP] SC-06: node not installed; skipped inline ES6 syntax check\n'
+fi
+
+# SC-06b: XSS escaping test (CLI end-to-end + loop_dashboard_hud.render_neural_hud_html direct unit check)
 XSS_WF="${WORK_TMP}/xss_mock_wf"
 mkdir -p "${XSS_WF}/teamwork-workflow/skill/scripts" "${XSS_WF}/lib"
 cat > "${XSS_WF}/teamwork-workflow/skill/scripts/l0-triage.py" <<'PY'
@@ -511,7 +976,7 @@ exit 0
 SH
 cat > "${XSS_WF}/teamwork-workflow/skill/scripts/pre-audit-pending.sh" <<'SH'
 #!/usr/bin/env bash
-printf '{"gate":"pending-surface","ok":true,"state":"unknown","pending_count":null,"reason":"<script>alert(1)</script>","line":"<script>alert(1)</script>"}\n'
+printf '{"gate":"pending-surface","ok":true,"state":"unknown","pending_count":null,"reason":"</script><script>alert(1)</script>","line":"</script><script>alert(1)</script>"}\n'
 exit 0
 SH
 chmod +x "${XSS_WF}/lib/wf-dispatch.sh" "${XSS_WF}/teamwork-workflow/skill/scripts/pre-audit-pending.sh"
@@ -528,27 +993,24 @@ run_capture "${WORK_TMP}/sc06_xss.out" "${WORK_TMP}/sc06_xss.err" \
   --mcts-root "$MOCK_MCTS" \
   --as-of 2026-12-27
 assert_exit_code "SC-06b: dashboard XSS mock CLI" 0 "$LAST_RC"
+assert_no_host_path_leak "SC-06b: dashboard XSS HTML" "$XSS_HTML"
 
-python3 -B - "$LOOP_CTL" "$XSS_HTML" <<'PY'
-import ast, sys
+python3 -B - "${REPO_ROOT}/scripts/loop_dashboard_hud.py" "$XSS_HTML" <<'PY'
+import importlib.util, json, re, sys
 
-loop_ctl_text = open(sys.argv[1], encoding="utf-8").read()
 xss_cli_html = open(sys.argv[2], encoding="utf-8").read()
-assert "<script" not in xss_cli_html.lower(), "raw <script> leaked in CLI dashboard HTML"
+assert xss_cli_html.lower().count("<script") == 2, (
+    f"CLI dashboard HTML script tag count != 2: {xss_cli_html.lower().count('<script')}"
+)
+assert "alert(1)</script>" not in xss_cli_html.lower(), "unescaped alert(1)</script> leaked in CLI dashboard HTML"
 
-marker = '"$PY_BIN" -B -c \'\n'
-start = loop_ctl_text.rindex(marker) + len(marker)
-end = loop_ctl_text.rindex("\n'")
-py_src = loop_ctl_text[start:end]
-tree = ast.parse(py_src)
-tree.body = [
-    node for node in tree.body
-    if not (isinstance(node, ast.If) and isinstance(node.test, ast.Compare))
-]
-ns = {}
-exec(compile(tree, sys.argv[1], "exec"), ns)
+spec = importlib.util.spec_from_file_location("loop_dashboard_hud", sys.argv[1])
+assert spec is not None and spec.loader is not None
+hud_mod = importlib.util.module_from_spec(spec)
+sys.modules["loop_dashboard_hud"] = hud_mod
+spec.loader.exec_module(hud_mod)
 
-xss_payload = "<script>alert(1)</script>"
+xss_payload = "</script><script>alert(1)</script>"
 subs = {
     name: {"stage": "As-Is", "status": "unknown", "reason": xss_payload}
     for name in ("workflow", "rag-harness", "agent-context", "kev-harness", "mcts-dual-system")
@@ -571,15 +1033,31 @@ dims = [
         "summary": xss_payload,
     }
 ]
-rendered = ns["_render_dashboard_html"](
-    mode=xss_payload,
-    as_of=xss_payload,
-    subsystems=subs,
-    pending=pending,
-    dimensions=dims,
+rendered = hud_mod.render_neural_hud_html(
+    {
+        "mode": xss_payload,
+        "as_of": xss_payload,
+        "subsystems": subs,
+        "pending": pending,
+        "dimensions": dims,
+    }
 )
-assert "&lt;script&gt;alert(1)&lt;/script&gt;" in rendered, "escaped &lt;script&gt; missing from _render_dashboard_html output"
-assert "<script" not in rendered.lower(), "raw <script> found in _render_dashboard_html output"
+assert rendered.lower().count("<script") == 2, (
+    f"expected exactly 2 <script> blocks in XSS render, got {rendered.lower().count('<script')}"
+)
+assert "alert(1)</script>" not in rendered.lower(), "unescaped alert(1)</script> found in render_neural_hud_html output"
+assert "&lt;/script&gt;&lt;script&gt;alert(1)&lt;/script&gt;" in rendered, (
+    "escaped &lt;/script&gt;&lt;script&gt;alert(1)&lt;/script&gt; missing from static HTML"
+)
+assert "&lt;script&gt;" in rendered, "escaped &lt;script&gt; missing from static HTML"
+snap_match = re.search(
+    r'<script\s+id="hud-snapshot"\s+type="application/json">(.*?)</script>',
+    rendered,
+    re.DOTALL,
+)
+assert snap_match is not None, "hud-snapshot script block broken by XSS payload"
+snap = json.loads(snap_match.group(1))
+assert snap["mode"] == xss_payload, "escaped JSON snapshot did not preserve payload cleanly"
 PY
 pass_case "SC-06b: dashboard XSS escaping verified"
 
