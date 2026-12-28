@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # M14 Cross-Repo Threshold Consistency & Anti-Drift Verification Suite.
 # Strictly read-only (zero writes to any repo; adversarial anti-fake-green runs in-memory).
-# Bash 3.2+ compatible.
+# Bash 3.2+ compatible, zero heredoc / zero temp file writes (safe under RO TMPDIR).
 set -euo pipefail
 
 export LC_ALL=C
@@ -57,15 +57,29 @@ fi
 
 printf '=== M14 Cross-Repo Threshold Sync & Anti-Drift Verification ===\n'
 
-python3 -B - \
-  "$WORKFLOW_ROOT" \
-  "$RAG_ROOT" \
-  "$AC_ROOT" \
-  "$KEVH_ROOT" \
-  "$MCTS_ROOT" <<'PYEOF'
+print_env_versions() {
+  local py_ver entry label dir sha
+  py_ver="$(python3 -B -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}")' 2>/dev/null || printf 'unknown')"
+  printf 'Runtime python3=%s\n' "$py_ver"
+  for entry in \
+    "workflow:${WORKFLOW_ROOT}" \
+    "rag-harness:${RAG_ROOT}" \
+    "project/agent-context-mcp-server:${AC_ROOT}" \
+    "mcts-dual-system:${MCTS_ROOT}" \
+    "kev-harness:${KEVH_ROOT}"; do
+    label="${entry%%:*}"
+    dir="${entry#*:}"
+    sha="$(git -C "$dir" rev-parse --short HEAD 2>/dev/null || printf 'unknown')"
+    printf 'Sibling %s HEAD: %s\n' "$label" "$sha"
+  done
+}
+print_env_versions
+
+python3 -B -c '
 from __future__ import annotations
 
 import copy
+import importlib.util
 import json
 import re
 import sys
@@ -92,7 +106,6 @@ for p in (
 from mcts_engine import export_kevh as mcts_export_kevh
 from mcts_engine import shadow as mcts_shadow
 from kevh.dataset import bridge_import as kevh_bridge_import
-import importlib.util
 
 
 def _load_module_from_file(mod_name: str, file_path: Path) -> Any:
@@ -105,7 +118,7 @@ def _load_module_from_file(mod_name: str, file_path: Path) -> Any:
 
 
 # Load domain.py and queue.py directly via file path to avoid package __init__ third-party deps
-# (PyYAML in agent-context) and stdlib 'queue' name collision.
+# (PyYAML in agent-context) and stdlib queue name collision.
 ac_domain = _load_module_from_file(
     "ac_memory_lifecycle_domain_sync",
     ac_root / "src" / "agent_context" / "memory_lifecycle" / "domain.py",
@@ -220,21 +233,18 @@ def check_sync(state: Dict[str, Any]) -> List[str]:
     errors: List[str] = []
 
     wf = state["workflow_thresholds"]
-    if wf.get("version") != 1:
-        errors.append(f"workflow thresholds.json version != 1: {wf.get('version')!r}")
-    if wf.get("min_samples_per_class") != 1:
-        errors.append(
-            f"workflow min_samples_per_class != 1: {wf.get('min_samples_per_class')!r}"
-        )
-    if wf.get("triage_high_risk_downgrade_max") != 0:
-        errors.append(
-            f"workflow triage_high_risk_downgrade_max != 0: {wf.get('triage_high_risk_downgrade_max')!r}"
-        )
-    if wf.get("circuit_breaker_consecutive_failures") != 3:
-        errors.append(
-            "workflow circuit_breaker_consecutive_failures != 3: "
-            f"{wf.get('circuit_breaker_consecutive_failures')!r}"
-        )
+    wf_ver = wf.get("version")
+    wf_min_samples = wf.get("min_samples_per_class")
+    wf_downgrade_max = wf.get("triage_high_risk_downgrade_max")
+    wf_cb_failures = wf.get("circuit_breaker_consecutive_failures")
+    if wf_ver != 1:
+        errors.append(f"workflow thresholds.json version != 1: {wf_ver!r}")
+    if wf_min_samples != 1:
+        errors.append(f"workflow min_samples_per_class != 1: {wf_min_samples!r}")
+    if wf_downgrade_max != 0:
+        errors.append(f"workflow triage_high_risk_downgrade_max != 0: {wf_downgrade_max!r}")
+    if wf_cb_failures != 3:
+        errors.append(f"workflow circuit_breaker_consecutive_failures != 3: {wf_cb_failures!r}")
 
     wf_metrics = wf.get("metrics", {})
     if set(wf_metrics.keys()) != set(CANONICAL_METRICS.keys()):
@@ -255,11 +265,12 @@ def check_sync(state: Dict[str, Any]) -> List[str]:
         if not isinstance(wf_entry, dict):
             errors.append(f"workflow thresholds.json missing metric {metric_name}")
         else:
-            if wf_entry.get("op") != exp_op or not _values_equal(wf_entry.get("value"), exp_val):
+            wf_op = wf_entry.get("op")
+            wf_val = wf_entry.get("value")
+            if wf_op != exp_op or not _values_equal(wf_val, exp_val):
                 errors.append(
                     f"workflow thresholds.json drift on {metric_name}: "
-                    f"got ({wf_entry.get('op')!r}, {wf_entry.get('value')!r}), "
-                    f"expected ({exp_op!r}, {exp_val!r})"
+                    f"got ({wf_op!r}, {wf_val!r}), expected ({exp_op!r}, {exp_val!r})"
                 )
 
         c_entry = contract_metrics.get(metric_name)
@@ -275,24 +286,28 @@ def check_sync(state: Dict[str, Any]) -> List[str]:
 
     # Cross-repo alignment: kev-harness thresholds.json
     kevh_t = state["kevh_thresholds"]
+    kevh_ece = kevh_t.get("ece_max")
+    kevh_abs = kevh_t.get("abstain_rate_max")
     wf_ece = wf_metrics.get("ece_calibrated", {}).get("value")
     wf_abs = wf_metrics.get("abstain_rate", {}).get("value")
-    if not _values_equal(kevh_t.get("ece_max"), wf_ece):
+    if not _values_equal(kevh_ece, wf_ece):
         errors.append(
-            f"kev-harness ece_max ({kevh_t.get('ece_max')!r}) != workflow ece_calibrated ({wf_ece!r})"
+            f"kev-harness ece_max ({kevh_ece!r}) != workflow ece_calibrated ({wf_ece!r})"
         )
-    if not _values_equal(kevh_t.get("abstain_rate_max"), wf_abs):
+    if not _values_equal(kevh_abs, wf_abs):
         errors.append(
-            f"kev-harness abstain_rate_max ({kevh_t.get('abstain_rate_max')!r}) != workflow abstain_rate ({wf_abs!r})"
+            f"kev-harness abstain_rate_max ({kevh_abs!r}) != workflow abstain_rate ({wf_abs!r})"
         )
 
     # Cross-repo alignment: mcts-dual-system shadow.py & export_kevh.py
-    if not _values_equal(state["mcts_max_ece"], wf_ece):
+    mcts_ece = state["mcts_max_ece"]
+    mcts_shadow_only = state["mcts_shadow_only"]
+    if not _values_equal(mcts_ece, wf_ece):
         errors.append(
-            f"mcts MAX_ECE_CEILING ({state['mcts_max_ece']!r}) != workflow ece_calibrated ({wf_ece!r})"
+            f"mcts MAX_ECE_CEILING ({mcts_ece!r}) != workflow ece_calibrated ({wf_ece!r})"
         )
-    if state["mcts_shadow_only"] is not True:
-        errors.append(f"mcts FIXED_SHADOW_FLAGS.shadow_only != True: {state['mcts_shadow_only']!r}")
+    if mcts_shadow_only is not True:
+        errors.append(f"mcts FIXED_SHADOW_FLAGS.shadow_only != True: {mcts_shadow_only!r}")
 
     # Cross-repo alignment: L1 allowlist across kev-harness nodes.json, bridge_import.py, mcts export_kevh.py
     for label, node_set in (
@@ -305,31 +320,36 @@ def check_sync(state: Dict[str, Any]) -> List[str]:
                 f"{label} L1 set drift: got {sorted(node_set)}, expected {sorted(CANONICAL_L1_NODES)}"
             )
 
-    if state["mcts_bridge_schema_version"] != state["kevh_bridge_schema_version"]:
+    mcts_schema_ver = state["mcts_bridge_schema_version"]
+    kevh_schema_ver = state["kevh_bridge_schema_version"]
+    if mcts_schema_ver != kevh_schema_ver:
         errors.append(
-            f"bridge schema version mismatch: mcts={state['mcts_bridge_schema_version']!r} "
-            f"vs kevh={state['kevh_bridge_schema_version']!r}"
+            f"bridge schema version mismatch: mcts={mcts_schema_ver!r} vs kevh={kevh_schema_ver!r}"
         )
 
     # Cross-repo alignment: agent-context memory_lifecycle domain.py & fixture thresholds.json
     wf_recall = wf_metrics.get("stale_conflict_detection_recall", {}).get("value")
     wf_draft = wf_metrics.get("draft_candidate_valid_rate", {}).get("value")
-    if not _values_equal(state["ac_recall_threshold"], wf_recall):
+    ac_recall = state["ac_recall_threshold"]
+    ac_draft = state["ac_draft_valid_threshold"]
+    if not _values_equal(ac_recall, wf_recall):
         errors.append(
-            f"agent-context RECALL_THRESHOLD ({state['ac_recall_threshold']!r}) != workflow ({wf_recall!r})"
+            f"agent-context RECALL_THRESHOLD ({ac_recall!r}) != workflow ({wf_recall!r})"
         )
-    if not _values_equal(state["ac_draft_valid_threshold"], wf_draft):
+    if not _values_equal(ac_draft, wf_draft):
         errors.append(
-            f"agent-context DRAFT_VALID_RATE_THRESHOLD ({state['ac_draft_valid_threshold']!r}) != workflow ({wf_draft!r})"
+            f"agent-context DRAFT_VALID_RATE_THRESHOLD ({ac_draft!r}) != workflow ({wf_draft!r})"
         )
     ac_ft = state["ac_fixture_thresholds"]
-    if not _values_equal(ac_ft.get("stale_conflict_detection_recall"), wf_recall):
+    ac_ft_recall = ac_ft.get("stale_conflict_detection_recall")
+    ac_ft_draft = ac_ft.get("draft_candidate_valid_rate")
+    if not _values_equal(ac_ft_recall, wf_recall):
         errors.append(
-            f"agent-context fixture recall ({ac_ft.get('stale_conflict_detection_recall')!r}) != workflow ({wf_recall!r})"
+            f"agent-context fixture recall ({ac_ft_recall!r}) != workflow ({wf_recall!r})"
         )
-    if not _values_equal(ac_ft.get("draft_candidate_valid_rate"), wf_draft):
+    if not _values_equal(ac_ft_draft, wf_draft):
         errors.append(
-            f"agent-context fixture draft_valid_rate ({ac_ft.get('draft_candidate_valid_rate')!r}) != workflow ({wf_draft!r})"
+            f"agent-context fixture draft_valid_rate ({ac_ft_draft!r}) != workflow ({wf_draft!r})"
         )
 
     # Cross-repo alignment: rag-harness queue.py constants & surface rate contract
@@ -339,16 +359,19 @@ def check_sync(state: Dict[str, Any]) -> List[str]:
         "promoted": "promoted",
         "promoted_index_pending": "promoted_index_pending",
     }
-    if state["rag_queue_statuses"] != expected_statuses:
-        errors.append(f"rag-harness queue status constants drift: {state['rag_queue_statuses']!r}")
-    if state["rag_surface_rate_empty"] is not None:
+    rag_statuses = state["rag_queue_statuses"]
+    if rag_statuses != expected_statuses:
+        errors.append(f"rag-harness queue status constants drift: {rag_statuses!r}")
+    rag_empty = state["rag_surface_rate_empty"]
+    if rag_empty is not None:
         errors.append(
-            f"rag-harness compute_approval_queue_surface_rate(0, 0) must be None, got {state['rag_surface_rate_empty']!r}"
+            f"rag-harness compute_approval_queue_surface_rate(0, 0) must be None, got {rag_empty!r}"
         )
     wf_surface = wf_metrics.get("approval_queue_surface_rate", {}).get("value")
-    if not _values_equal(state["rag_surface_rate_full"], wf_surface):
+    rag_full = state["rag_surface_rate_full"]
+    if not _values_equal(rag_full, wf_surface):
         errors.append(
-            f"rag-harness full surface rate ({state['rag_surface_rate_full']!r}) != workflow ({wf_surface!r})"
+            f"rag-harness full surface rate ({rag_full!r}) != workflow ({wf_surface!r})"
         )
 
     return errors
@@ -361,9 +384,10 @@ if live_errors:
     for err in live_errors:
         print(f"[FAIL] live sync error: {err}", file=sys.stderr)
     sys.exit(1)
+l1_csv = ",".join(sorted(CANONICAL_L1_NODES))
 print(
     f"[PASS] Live cross-repo sync verified: 12/12 metrics, 5/5 L1 nodes "
-    f"({','.join(sorted(CANONICAL_L1_NODES))}), 6 repos aligned"
+    f"({l1_csv}), 6 repos aligned"
 )
 
 # 2. Adversarial in-memory anti-fake-green self-verification (zero file writes)
@@ -394,4 +418,4 @@ if anti_fail > 0:
     sys.exit(1)
 
 print("=== M14 Threshold Sync Summary: PASS=4 FAIL=0 ===")
-PYEOF
+' "$WORKFLOW_ROOT" "$RAG_ROOT" "$AC_ROOT" "$KEVH_ROOT" "$MCTS_ROOT"

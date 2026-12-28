@@ -154,6 +154,26 @@ RAG_QUEUE="${RAG_ROOT}/setup/rag-lib/rag_queue.py"
 
 printf '=== M14 Cross-Repo 6-Stage Offline E2E Suite ===\n'
 
+print_env_versions() {
+  local py_ver ac_py_ver kevh_py_ver entry label dir sha
+  py_ver="$(python3 -B -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}")' 2>/dev/null || printf 'unknown')"
+  ac_py_ver="$("$AC_PYTHON" -B -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}")' 2>/dev/null || printf 'unknown')"
+  kevh_py_ver="$("$KEVH_PYTHON" -B -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}")' 2>/dev/null || printf 'unknown')"
+  printf 'Runtime python3=%s ac_python=%s kevh_python=%s\n' "$py_ver" "$ac_py_ver" "$kevh_py_ver"
+  for entry in \
+    "workflow:${WORKFLOW_ROOT}" \
+    "rag-harness:${RAG_ROOT}" \
+    "project/agent-context-mcp-server:${AC_ROOT}" \
+    "mcts-dual-system:${MCTS_ROOT}" \
+    "kev-harness:${KEVH_ROOT}"; do
+    label="${entry%%:*}"
+    dir="${entry#*:}"
+    sha="$(git -C "$dir" rev-parse --short HEAD 2>/dev/null || printf 'unknown')"
+    printf 'Sibling %s HEAD: %s\n' "$label" "$sha"
+  done
+}
+print_env_versions
+
 # ============================================================================
 # Stage 1: Triage + Circuit Breaker (workflow M2/M3/M4)
 # ============================================================================
@@ -220,14 +240,82 @@ else
 fi
 
 # ============================================================================
-# Stage 2: Memory Lifecycle (agent-context M7)
+# Stage 2: Memory Lifecycle (agent-context M7) <- consumes Stage 1 outputs
 # ============================================================================
 printf '\n--- Stage 2: Memory Lifecycle (agent-context) ---\n'
 
 S2_INPUT_DIR="${WORK_TMP}/stage2_input"
 S2_RAG_DB="${WORK_TMP}/stage2_rag.sqlite"
+S2_HANDOFF_TRACE="${S2_INPUT_DIR}/stage1_handoff_trace.json"
 mkdir -p "$S2_INPUT_DIR"
-cp "${FIXTURE_DIR}/memory_entries.json" "${S2_INPUT_DIR}/memory_entries.json"
+
+# Stage 1 -> Stage 2 handoff: read Stage 1 triage output + circuit breaker trace,
+# verify task_id & recommended_action, persist isolated trace copy, and ground Stage 2 fixture.
+if python3 -B -c '
+import json, os, sys
+s1_in_path, s1_high_path, cb_out_path, cb_trace_path, base_mem_path, s2_mem_path, s2_trace_path = sys.argv[1:8]
+
+triage_in = json.load(open(s1_in_path, encoding="utf-8"))
+triage = json.load(open(s1_high_path, encoding="utf-8"))
+cb_out = json.load(open(cb_out_path, encoding="utf-8"))
+assert os.path.isfile(cb_trace_path), f"missing Stage 1 trace: {cb_trace_path}"
+cb_trace = json.load(open(cb_trace_path, encoding="utf-8"))
+
+task_id = str(triage_in.get("task_id") or "").strip()
+route = str(triage.get("route") or "").strip()
+seq_id = str(cb_trace.get("sequence_id") or "").strip()
+rec_action = str(cb_trace.get("recommended_action") or "").strip()
+neg_constraints = cb_trace.get("negative_constraints") or []
+
+assert task_id == "M14-E2E-HIGH-RISK-01", triage_in
+assert triage.get("ok") is True and triage.get("risk_level") == "high", triage
+assert route and route != "fast", triage
+assert seq_id == "M14-E2E-BRK-01", cb_trace
+assert rec_action in ("abort_replan", "escalate_mcts"), cb_trace
+assert rec_action == cb_out.get("recommended_action"), (cb_trace, cb_out)
+assert len(neg_constraints) >= 1, cb_trace
+
+handoff_trace = {
+    "task_id": task_id,
+    "risk_level": triage.get("risk_level"),
+    "route": route,
+    "sequence_id": seq_id,
+    "recommended_action": rec_action,
+    "executed_abort": cb_trace.get("executed_abort"),
+    "negative_constraints": neg_constraints,
+}
+with open(s2_trace_path, "w", encoding="utf-8", newline="\n") as f:
+    json.dump(handoff_trace, f, ensure_ascii=False, indent=2)
+    f.write("\n")
+
+mem_doc = json.load(open(base_mem_path, encoding="utf-8"))
+samples = mem_doc.get("samples", [])
+updated = False
+for item in samples:
+    if item.get("entry_id") == "e2e-mem-draft-01":
+        orig_body = item["body"]
+        item["body"] = (
+            f"{orig_body} "
+            f"Grounded Stage1 context task_id={task_id} route={route} "
+            f"breaker_seq={seq_id} recommended_action={rec_action}."
+        )
+        updated = True
+assert updated, "e2e-mem-draft-01 missing from memory_entries.json"
+with open(s2_mem_path, "w", encoding="utf-8", newline="\n") as f:
+    json.dump(mem_doc, f, ensure_ascii=False, indent=2)
+    f.write("\n")
+' "${FIXTURE_DIR}/triage_high_risk.json" "${WORK_TMP}/s1_high.out" "${WORK_TMP}/s1_cb.out" "$CB_TRACE_OUT" \
+  "${FIXTURE_DIR}/memory_entries.json" "${S2_INPUT_DIR}/memory_entries.json" "$S2_HANDOFF_TRACE"; then
+  pass_case "Stage1->2 handoff: verified Stage 1 trace + task_id/recommended_action propagated into Stage 2 context"
+else
+  fail_case "Stage1->2 handoff: failed to propagate Stage 1 outputs into Stage 2"
+fi
+
+if [ -f "$S2_HANDOFF_TRACE" ] && grep -Fq -- "M14-E2E-HIGH-RISK-01" "$S2_HANDOFF_TRACE"; then
+  pass_case "Stage2-0: isolated Stage 1 handoff trace contains task_id"
+else
+  fail_case "Stage2-0: isolated Stage 1 handoff trace missing task_id"
+fi
 
 python3 -B -c '
 import json, sqlite3, sys
@@ -300,6 +388,7 @@ fi
 if python3 -B -c '
 import json, sys
 d = json.load(open(sys.argv[1], encoding="utf-8"))
+trace = json.load(open(sys.argv[2], encoding="utf-8"))
 assert d.get("ok") is True, d
 assert d.get("mode") == "dry-run-readonly", d
 assert d.get("rag_available") is True, d
@@ -310,15 +399,22 @@ draft_source_ids = {sid for c in drafts for sid in c.get("source_entry_ids", [])
 assert "e2e-mem-stale-01" in stale_ids, stale_ids
 assert "e2e-mem-conflict-01" in conflict_ids, conflict_ids
 assert "e2e-mem-draft-01" in draft_source_ids, drafts
-assert any(c.get("passed_w001_w008") is True for c in drafts), drafts
-' "${WORK_TMP}/s2_cli.out"; then
-  pass_case "Stage2-1c: detected stale, conflict, and valid W001-W008 draft candidates"
+valid_drafts = [c for c in drafts if c.get("passed_w001_w008") is True]
+assert len(valid_drafts) >= 1, drafts
+task_id = trace["task_id"]
+rec_action = trace["recommended_action"]
+assert any(
+    task_id in c.get("markdown", "") and rec_action in c.get("markdown", "")
+    for c in valid_drafts
+), valid_drafts
+' "${WORK_TMP}/s2_cli.out" "$S2_HANDOFF_TRACE"; then
+  pass_case "Stage2-1c: detected stale, conflict, and valid W001-W008 draft candidate carrying Stage 1 task_id/recommended_action"
 else
-  fail_case "Stage2-1c: memory_lifecycle output missing expected stale/conflict/draft detections"
+  fail_case "Stage2-1c: memory_lifecycle output missing expected stale/conflict/draft detections or Stage 1 handoff context"
 fi
 
 # ============================================================================
-# Stage 3: Approval Queue + Pending Surface + Dashboard (rag-harness + workflow + loop)
+# Stage 3: Approval Queue + Pending Surface + Dashboard <- consumes Stage 2 draft_candidate
 # ============================================================================
 printf '\n--- Stage 3: Approval Queue + Pending Surface + Dashboard ---\n'
 
@@ -328,14 +424,44 @@ S3_DB="${WORK_TMP}/s3_rag.sqlite"
 S3_MANIFEST="${WORK_TMP}/s3_corpora_manifest.json"
 S3_INPUT_DRAFT="${WORK_TMP}/s3_incoming_draft.md"
 S3_DASH_HTML="${WORK_TMP}/s3_dash.html"
-S3_DOC_ID="m14-e2e-doc-001"
-S3_DEST="${S3_CORPUS}/docs/${S3_DOC_ID}.md"
+S3_HANDOFF_META="${WORK_TMP}/s2_to_s3_handoff.json"
 
 mkdir -p "${S3_CORPUS}/docs" "$S3_STAGING"
 
-python3 -B -c '
+if python3 -B -c '
 import json, os, sys
-corpus_root, corpus_docs, manifest_path, input_draft, doc_id = sys.argv[1:6]
+s2_out_path, corpus_root, corpus_docs, manifest_path, input_draft, handoff_meta_path = sys.argv[1:7]
+
+s2_doc = json.load(open(s2_out_path, encoding="utf-8"))
+valid_cands = [c for c in s2_doc.get("draft_candidates", []) if c.get("passed_w001_w008") is True]
+assert len(valid_cands) >= 1, f"no valid W001-W008 draft_candidates in Stage 2 output: {s2_doc}"
+cand = valid_cands[0]
+doc_id = str(cand.get("doc_id") or "").strip()
+title = str(cand.get("title") or "").strip()
+raw_md = cand.get("markdown")
+assert doc_id and title and isinstance(raw_md, str) and raw_md.strip(), cand
+assert cand.get("status") == "draft", cand
+
+# Preserve Stage 2 draft_candidate markdown verbatim, injecting only the starter
+# profile required metadata keys (document_type, owner) if absent in frontmatter.
+norm_md = raw_md.replace("\r\n", "\n").replace("\r", "\n")
+lines = norm_md.split("\n")
+assert lines and lines[0] == "---", f"Stage 2 markdown missing frontmatter: {norm_md!r}"
+end_idx = lines.index("---", 1)
+fm_lines = lines[1:end_idx]
+body_lines = lines[end_idx + 1:]
+has_doc_type = any(ln.startswith("document_type:") for ln in fm_lines)
+has_owner = any(ln.startswith("owner:") for ln in fm_lines)
+if not has_doc_type:
+    fm_lines.append("document_type: \"guide\"")
+if not has_owner:
+    fm_lines.append("owner: \"maintainer\"")
+staged_md = "\n".join(["---", *fm_lines, "---", *body_lines])
+if not staged_md.endswith("\n"):
+    staged_md += "\n"
+
+with open(input_draft, "w", encoding="utf-8", newline="\n") as f:
+    f.write(staged_md)
 
 base_md = """---
 title: "M14 E2E Baseline Doc"
@@ -355,27 +481,19 @@ Approved baseline document for M14 isolated E2E testing.
 with open(os.path.join(corpus_docs, "starter-base.md"), "w", encoding="utf-8", newline="\n") as f:
     f.write(base_md)
 
-draft_md = f"""---
-title: "M14 E2E Staged Proposal"
-doc_id: "{doc_id}"
-document_type: "guide"
-status: draft
-owner: "maintainer"
-sources:
-  - path: "docs/starter-base.md"
-    lines: "1-5"
----
-
-# M14 E2E Staged Proposal
-
-Candidate knowledge note staged for M14 approval closed-loop test.
-"""
-with open(input_draft, "w", encoding="utf-8", newline="\n") as f:
-    f.write(draft_md)
-
 with open(manifest_path, "w", encoding="utf-8", newline="\n") as f:
     json.dump([{"profile": "starter", "corpus_root": corpus_root}], f, indent=2)
-' "$S3_CORPUS" "${S3_CORPUS}/docs" "$S3_MANIFEST" "$S3_INPUT_DRAFT" "$S3_DOC_ID"
+
+with open(handoff_meta_path, "w", encoding="utf-8", newline="\n") as f:
+    json.dump({"doc_id": doc_id, "title": title, "candidate_id": cand.get("candidate_id")}, f, indent=2)
+' "${WORK_TMP}/s2_cli.out" "$S3_CORPUS" "${S3_CORPUS}/docs" "$S3_MANIFEST" "$S3_INPUT_DRAFT" "$S3_HANDOFF_META"; then
+  pass_case "Stage2->3 handoff: materialized Stage 2 draft_candidate into Stage 3 staging input"
+else
+  fail_case "Stage2->3 handoff: failed to extract valid draft_candidate from Stage 2"
+fi
+
+S3_DOC_ID="$(python3 -B -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["doc_id"])' "$S3_HANDOFF_META")"
+S3_DEST="${S3_CORPUS}/docs/${S3_DOC_ID}.md"
 
 run_capture "${WORK_TMP}/s3_index.out" "${WORK_TMP}/s3_index.err" \
   python3 -B "$RAG_CLI" index --db "$S3_DB" --corpus "starter:${S3_CORPUS}" --include-manifest
@@ -518,15 +636,26 @@ assert_exit_code "Stage3-7a: rag_queue.py repair-index" 0 "$LAST_RC"
 if python3 -B -c '
 import json, sqlite3, sys
 d = json.load(open(sys.argv[1], encoding="utf-8"))
+handoff = json.load(open(sys.argv[4], encoding="utf-8"))
+trace = json.load(open(sys.argv[5], encoding="utf-8"))
 assert d["ok"] is True and d["payload"]["queue_status"] == "promoted", d
 conn = sqlite3.connect(sys.argv[2])
 try:
-    rows = conn.execute("SELECT doc_id FROM docs WHERE doc_id = ?", (sys.argv[3],)).fetchall()
+    rows = conn.execute(
+        "SELECT doc_id, title, status FROM docs WHERE doc_id = ?",
+        (sys.argv[3],),
+    ).fetchall()
 finally:
     conn.close()
-assert len(rows) >= 1, "doc_id not indexed in isolated SQLite DB"
-' "${WORK_TMP}/s3_repair.out" "$S3_DB" "$S3_DOC_ID"; then
-  pass_case "Stage3-7b: repair-index transitioned to promoted and indexed ${S3_DOC_ID}"
+assert len(rows) == 1, f"expected exact doc_id {sys.argv[3]} in isolated SQLite DB, got {rows}"
+assert rows[0][0] == handoff["doc_id"], rows
+assert rows[0][1] == handoff["title"], rows
+assert rows[0][2] == "approved", rows
+promoted_text = open(sys.argv[6], encoding="utf-8").read()
+assert trace["task_id"] in promoted_text, promoted_text
+assert trace["recommended_action"] in promoted_text, promoted_text
+' "${WORK_TMP}/s3_repair.out" "$S3_DB" "$S3_DOC_ID" "$S3_HANDOFF_META" "$S2_HANDOFF_TRACE" "$S3_DEST"; then
+  pass_case "Stage3-7b: repair-index promoted & indexed Stage 2 doc_id=${S3_DOC_ID} with Stage 1 context preserved"
 else
   fail_case "Stage3-7b: repair-index verification failed"
 fi
@@ -565,10 +694,11 @@ printf '\n--- Stage 4: Shadow Observation Persistence (mcts-dual-system) ---\n'
 
 S4_REPO="${WORK_TMP}/s4_repo"
 S4_EMPTY_REPO="${WORK_TMP}/s4_empty_repo"
+S4_OBS_JSONL="${S4_REPO}/.private/shadow/m14-obs.jsonl"
 mkdir -p "${S4_REPO}/.private" "${S4_EMPTY_REPO}/.private"
 
 if PYTHONPATH="${MCTS_ROOT}/src" python3 -B -c '
-import sys
+import json, sqlite3, sys
 from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
@@ -585,6 +715,19 @@ from mcts_engine.shadow import FIXED_SHADOW_FLAGS
 mcts_root = Path(sys.argv[1])
 s4_repo = Path(sys.argv[2])
 s4_empty_repo = Path(sys.argv[3])
+s2_trace = json.loads(Path(sys.argv[4]).read_text(encoding="utf-8"))
+s3_db_path = sys.argv[5]
+s3_doc_id = sys.argv[6]
+
+conn = sqlite3.connect(s3_db_path)
+try:
+    indexed_row = conn.execute(
+        "SELECT doc_id, status FROM docs WHERE doc_id = ?",
+        (s3_doc_id,),
+    ).fetchone()
+finally:
+    conn.close()
+assert indexed_row == (s3_doc_id, "approved"), indexed_row
 
 schemas_dir = mcts_root / "schemas"
 cfg_path = mcts_root / "fixtures" / "engine-config" / "valid-shadow.json"
@@ -623,7 +766,10 @@ engine = DecisionEngine(
     env={cfg.rollback.env_var: "1"},
     schema_dir=schemas_dir,
 )
-result = engine.run("solve m14 shadow task", tree_id="tree-m14-e2e")
+s1_tid = s2_trace["task_id"]
+s1_act = s2_trace["recommended_action"]
+shadow_task = f"solve {s1_tid} ({s1_act}) grounded by {s3_doc_id}"
+result = engine.run(shadow_task, tree_id="tree-m14-e2e")
 
 assert result.search_tree_snapshot is not None
 nodes_by_id = {n["node_id"]: n for n in result.search_tree_snapshot["nodes"]}
@@ -678,26 +824,82 @@ else:
     raise AssertionError("persist_shadow_observations failed to reject empty input")
 
 assert list((s4_empty_repo / ".private").iterdir()) == [], "empty persist wrote files!"
-' "$MCTS_ROOT" "$S4_REPO" "$S4_EMPTY_REPO"; then
+' "$MCTS_ROOT" "$S4_REPO" "$S4_EMPTY_REPO" "$S2_HANDOFF_TRACE" "$S3_DB" "$S3_DOC_ID"; then
   pass_case "Stage4-1: DecisionEngine + FakeFastEvaluator shadow persistence (0.1/0.9 != L2 0.75/0.25, rate=1.0, empty fail-closed)"
 else
   fail_case "Stage4-1: Shadow Observation persistence verification failed"
 fi
 
 # ============================================================================
-# Stage 5: Distill Bridge Export -> Import & Zero-Leakage Split (M12 -> M13)
+# Stage 5: Distill Bridge Export -> Import & Zero-Leakage Split <- consumes Stage 4 m14-obs.jsonl
 # ============================================================================
 printf '\n--- Stage 5: Distill Bridge Export -> Import & Zero-Leakage Split ---\n'
 
 S5_PRIVATE="${WORK_TMP}/stage5_private"
 mkdir -p "$S5_PRIVATE"
+S5_INPUT_RECORDS="${WORK_TMP}/s5_bridge_input.json"
 S5_BRIDGE_JSON="${S5_PRIVATE}/distill_bridge.json"
 S5_SPLITS_DIR="${S5_PRIVATE}/splits"
+
+if python3 -B -c '
+import json, os, sys
+obs_jsonl_path, fixture_records_path, s2_trace_path, s3_doc_id, out_records_path = sys.argv[1:6]
+
+assert os.path.isfile(obs_jsonl_path), f"missing Stage 4 shadow observations: {obs_jsonl_path}"
+obs_rows = []
+with open(obs_jsonl_path, encoding="utf-8") as fh:
+    for line in fh:
+        s = line.strip()
+        if s:
+            obs_rows.append(json.loads(s))
+
+assert len(obs_rows) == 2, f"expected 2 Stage 4 shadow observations, got {len(obs_rows)}"
+s2_trace = json.load(open(s2_trace_path, encoding="utf-8"))
+task_id = s2_trace["task_id"]
+
+stage4_bridge_records = []
+probs_seen = {}
+for obs in obs_rows:
+    assert obs.get("tree_id") == "tree-m14-e2e", obs
+    assert obs.get("shadow_only") is True, obs
+    sid = str(obs["sample_id"])
+    prob = float(obs["predicted_probability"])
+    action_id = str(obs["action_id"])
+    obs_tree = str(obs["tree_id"])
+    obs_node = str(obs["node_id"])
+    probs_seen[sid] = prob
+    stage4_bridge_records.append({
+        "sample_id": sid,
+        "group_id": f"grp-{obs_tree}",
+        "node_id": "WF-12",
+        "task_type": "choice",
+        "input_prompt": f"Shadow policy choice at {obs_tree} {obs_node} ({task_id}, {s3_doc_id}).",
+        "target_action": f"select_action_{action_id}",
+        "target_probability": prob,
+        "shadow_only": True,
+        "source_trajectory_id": obs_tree,
+    })
+
+assert abs(probs_seen.get("tree-m14-e2e:root:a", -1.0) - 0.1) < 1e-12, probs_seen
+assert abs(probs_seen.get("tree-m14-e2e:root:b", -1.0) - 0.9) < 1e-12, probs_seen
+
+extra_records = json.load(open(fixture_records_path, encoding="utf-8"))
+assert isinstance(extra_records, list) and len(extra_records) >= 1, extra_records
+combined = stage4_bridge_records + extra_records
+
+with open(out_records_path, "w", encoding="utf-8", newline="\n") as fh:
+    json.dump(combined, fh, ensure_ascii=False, indent=2)
+    fh.write("\n")
+' "$S4_OBS_JSONL" "${FIXTURE_DIR}/distill_bridge_records.json" "$S2_HANDOFF_TRACE" "$S3_DOC_ID" "$S5_INPUT_RECORDS"; then
+  pass_case "Stage4->5 handoff: converted Stage 4 m14-obs.jsonl (tree-m14-e2e, probs 0.1/0.9) into DistillBridge input"
+else
+  fail_case "Stage4->5 handoff: failed to convert Stage 4 shadow observations"
+fi
 
 run_capture "${WORK_TMP}/s5_export.out" "${WORK_TMP}/s5_export.err" \
   env KEV_HARNESS_PRIVATE_DIR="$S5_PRIVATE" PYTHONPATH="${MCTS_ROOT}/src" \
   python3 -B -m mcts_engine.export_kevh \
-    --input "${FIXTURE_DIR}/distill_bridge_records.json" \
+    --input "$S5_INPUT_RECORDS" \
     --output distill_bridge.json \
     --repo-root "$MCTS_ROOT" \
     --require-kevh \
@@ -707,15 +909,25 @@ assert_exit_code "Stage5-1a: mcts_engine.export_kevh --require-kevh" 0 "$LAST_RC
 if python3 -B -c '
 import json, os, sys
 d = json.load(open(sys.argv[1], encoding="utf-8"))
+bridge_path = sys.argv[2]
 assert d.get("ok") is True, d
 assert d.get("distill_bridge_schema_pass_rate") == 1.0, d
 assert d.get("kevh_guard_enforced") is True, d
 assert d.get("shadow_only") is True, d
-assert os.path.isfile(sys.argv[2]), f"missing exported file: {sys.argv[2]}"
+assert os.path.isfile(bridge_path), f"missing exported file: {bridge_path}"
+bundle = json.load(open(bridge_path, encoding="utf-8"))
+recs = bundle.get("records", [])
+assert len(recs) == 6, len(recs)
+by_sid = {r["sample_id"]: r for r in recs}
+assert "tree-m14-e2e:root:a" in by_sid and "tree-m14-e2e:root:b" in by_sid, by_sid.keys()
+assert abs(by_sid["tree-m14-e2e:root:a"]["target_probability"] - 0.1) < 1e-12, by_sid["tree-m14-e2e:root:a"]
+assert abs(by_sid["tree-m14-e2e:root:b"]["target_probability"] - 0.9) < 1e-12, by_sid["tree-m14-e2e:root:b"]
+assert by_sid["tree-m14-e2e:root:a"]["source_trajectory_id"] == "tree-m14-e2e"
+assert by_sid["tree-m14-e2e:root:b"]["source_trajectory_id"] == "tree-m14-e2e"
 ' "${WORK_TMP}/s5_export.out" "$S5_BRIDGE_JSON"; then
-  pass_case "Stage5-1b: export_kevh verified (pass_rate=1.0, kevh_guard_enforced=true, shadow_only=true)"
+  pass_case "Stage5-1b: export_kevh verified (pass_rate=1.0, kevh_guard_enforced=true, Stage 4 tree-m14-e2e 0.1/0.9 present)"
 else
-  fail_case "Stage5-1b: export_kevh summary verification failed"
+  fail_case "Stage5-1b: export_kevh summary or Stage 4 record preservation verification failed"
 fi
 
 run_capture "${WORK_TMP}/s5_import.out" "${WORK_TMP}/s5_import.err" \
@@ -731,6 +943,7 @@ if python3 -B -c '
 import json, os, sys
 d = json.load(open(sys.argv[1], encoding="utf-8"))
 splits_dir = sys.argv[2]
+bridge_path = sys.argv[3]
 assert d.get("ok") is True, d
 assert d.get("split_zero_leakage") is True, d
 assert d.get("train_count", 0) > 0, d
@@ -747,10 +960,50 @@ for axis in (
     "prompt_action_overlap_count",
 ):
     assert lr.get(axis) == 0, (axis, lr)
-' "${WORK_TMP}/s5_import.out" "$S5_SPLITS_DIR"; then
-  pass_case "Stage5-2b: bridge_import verified (split_zero_leakage=true, non-empty train/eval, 4 axes overlap=0)"
+
+# Independent disk-level verification of train.jsonl + eval.jsonl == exported
+exported = json.load(open(bridge_path, encoding="utf-8"))["records"]
+exported_sids = {r["sample_id"] for r in exported}
+
+def load_jsonl(p):
+    rows = []
+    with open(p, encoding="utf-8") as fh:
+        for line in fh:
+            s = line.strip()
+            if s:
+                rows.append(json.loads(s))
+    return rows
+
+train_rows = load_jsonl(os.path.join(splits_dir, "train.jsonl"))
+eval_rows = load_jsonl(os.path.join(splits_dir, "eval.jsonl"))
+assert len(train_rows) > 0 and len(eval_rows) > 0, (len(train_rows), len(eval_rows))
+assert len(train_rows) + len(eval_rows) == len(exported), (len(train_rows), len(eval_rows), len(exported))
+
+train_sids = {r["sample_id"] for r in train_rows}
+eval_sids = {r["sample_id"] for r in eval_rows}
+assert len(train_sids) == len(train_rows) and len(eval_sids) == len(eval_rows), "duplicate sample_id within split"
+assert (train_sids | eval_sids) == exported_sids, (train_sids | eval_sids, exported_sids)
+assert (train_sids & eval_sids) == set(), train_sids & eval_sids
+
+# Direct 4-axis zero-overlap verification on actual train/eval records
+assert ({r["group_id"] for r in train_rows} & {r["group_id"] for r in eval_rows}) == set()
+assert ({r["source_trajectory_id"] for r in train_rows} & {r["source_trajectory_id"] for r in eval_rows}) == set()
+assert (
+    {(r["input_prompt"], r["target_action"]) for r in train_rows}
+    & {(r["input_prompt"], r["target_action"]) for r in eval_rows}
+) == set()
+
+# Verify Stage 4 tree-m14-e2e observations (0.1 / 0.9) survived all the way into train U eval
+all_split_by_sid = {r["sample_id"]: r for r in (train_rows + eval_rows)}
+assert "tree-m14-e2e:root:a" in all_split_by_sid and "tree-m14-e2e:root:b" in all_split_by_sid, all_split_by_sid.keys()
+assert abs(all_split_by_sid["tree-m14-e2e:root:a"]["target_probability"] - 0.1) < 1e-12
+assert abs(all_split_by_sid["tree-m14-e2e:root:b"]["target_probability"] - 0.9) < 1e-12
+assert all_split_by_sid["tree-m14-e2e:root:a"]["source_trajectory_id"] == "tree-m14-e2e"
+assert all_split_by_sid["tree-m14-e2e:root:b"]["source_trajectory_id"] == "tree-m14-e2e"
+' "${WORK_TMP}/s5_import.out" "$S5_SPLITS_DIR" "$S5_BRIDGE_JSON"; then
+  pass_case "Stage5-2b: bridge_import verified (train U eval == exported, 4-axis overlap=0, Stage 4 tree-m14-e2e 0.1/0.9 intact)"
 else
-  fail_case "Stage5-2b: bridge_import verification failed"
+  fail_case "Stage5-2b: bridge_import or train U eval preservation verification failed"
 fi
 
 run_capture "${WORK_TMP}/s5_status.out" "${WORK_TMP}/s5_status.err" \
