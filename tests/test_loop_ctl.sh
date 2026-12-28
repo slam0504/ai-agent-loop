@@ -549,11 +549,21 @@ def _mk_payload(stale_count, pending_state, pending_count):
         ],
     }
 
-# Exact 6 amber stale segments when stale_count == 6
-stale6_html = hud_mod.render_neural_hud_html(_mk_payload(6, "zero", 0))
-stale_segs = stale6_html.count('data-seg="stale"')
-assert stale_segs == 6, f"expected 6 data-seg='stale' segments, got {stale_segs}"
-assert "/Users/" not in stale6_html and "/home/" not in stale6_html, "host path leaked in direct HUD render"
+# Exact amber stale segments in BOTH topology SVG and inspector for stale=0, 6, 11, 61, None
+def _assert_stale_counts(rendered_html, expected_count, label):
+    svg_m = re.search(r'<svg\s+class="neural-svg"[^>]*>(.*?)</svg>', rendered_html, re.DOTALL)
+    assert svg_m is not None, f"{label}: missing neural-svg"
+    insp_m = re.search(r'<div\s+id="insp-visual"[^>]*>(.*?)</div>\s*<dl\s+id="insp-metrics"', rendered_html, re.DOTALL)
+    assert insp_m is not None, f"{label}: missing insp-visual"
+    svg_stale = svg_m.group(1).count('data-seg="stale"')
+    insp_stale = insp_m.group(1).count('data-seg="stale"')
+    assert svg_stale == expected_count, f"{label}: expected {expected_count} topology data-seg='stale', got {svg_stale}"
+    assert insp_stale == expected_count, f"{label}: expected {expected_count} inspector data-seg='stale', got {insp_stale}"
+
+for count in (0, 6, 11, 61):
+    stale_html = hud_mod.render_neural_hud_html(_mk_payload(count, "zero", 0))
+    _assert_stale_counts(stale_html, count, f"stale={count}")
+    assert "/Users/" not in stale_html and "/home/" not in stale_html, f"host path leaked in stale={count} render"
 
 # 3-state pending ticker checks: zero -> NOMINAL, count=2 -> ALERT, unknown -> UNKNOWN (never faked as 0)
 zero_html = hud_mod.render_neural_hud_html(_mk_payload(0, "zero", 0))
@@ -563,11 +573,70 @@ alert_html = hud_mod.render_neural_hud_html(_mk_payload(0, "count", 2))
 assert "ALERT: 2 PENDING APPROVAL(S)" in alert_html and "ticker-alert" in alert_html, "count=2 state must show ALERT"
 
 unk_html = hud_mod.render_neural_hud_html(_mk_payload(None, "unknown", None))
+_assert_stale_counts(unk_html, 0, "stale=None")
+assert "STALE: UNKNOWN" in unk_html, "stale=None must display STALE: UNKNOWN"
 assert "STATUS: UNKNOWN" in unk_html and "ticker-unknown" in unk_html, "unknown state must show UNKNOWN"
 assert "STATUS: NOMINAL" not in unk_html, "unknown state must not fake NOMINAL"
 assert "PENDING RAG APPROVALS: [ <strong>UNKNOWN</strong> ]" in unk_html, "unknown ticker count must display UNKNOWN, not 0"
+
+# Verify audit_cmd in hud-snapshot has no fictional flags and only real loop-ctl.sh commands
+for dim in snap["dimensions"]:
+    cmd = dim.get("audit_cmd", "")
+    assert cmd.startswith("bash scripts/loop-ctl.sh "), f"unexpected audit_cmd: {cmd}"
+    assert "<path>" not in cmd, f"sanitized <path> token leaked into audit_cmd: {cmd}"
+    for bad_flag in ("--subsystem", "--read-only"):
+        assert bad_flag not in cmd, f"fictional CLI flag {bad_flag} found in audit_cmd: {cmd}"
 PY
 pass_case "SC-06: dashboard HTML content, Night City HUD v2 tokens, snapshot JSON & unit checks verified"
+
+# Execute every terminal audit command from hud-snapshot with --no-link and assert exit 0
+SC06_CMDS=$(python3 -B - "$DASH_HTML" <<'PY'
+import json, re, sys
+html_text = open(sys.argv[1], encoding="utf-8").read()
+snap_match = re.search(
+    r'<script\s+id="hud-snapshot"\s+type="application/json">(.*?)</script>',
+    html_text,
+    re.DOTALL,
+)
+snap = json.loads(snap_match.group(1))
+seen = []
+for entry in snap.get("audit_feed", []):
+    if entry.get("kind") == "cmd":
+        cmd = entry.get("text", "")
+        if cmd and cmd not in seen:
+            seen.append(cmd)
+for dim in snap.get("dimensions", []):
+    cmd = dim.get("audit_cmd", "")
+    if cmd and cmd not in seen:
+        seen.append(cmd)
+for cmd in seen:
+    print(cmd)
+PY
+)
+SC06_CMD_IDX=0
+while IFS= read -r raw_cmd; do
+  [ -z "$raw_cmd" ] && continue
+  SC06_CMD_IDX=$((SC06_CMD_IDX + 1))
+  case "$raw_cmd" in
+    "bash scripts/loop-ctl.sh "*)
+      sub_args="${raw_cmd#bash scripts/loop-ctl.sh }"
+      read -r -a arg_arr <<< "$sub_args"
+      run_capture "${WORK_TMP}/sc06_cmd_${SC06_CMD_IDX}.out" "${WORK_TMP}/sc06_cmd_${SC06_CMD_IDX}.err" \
+        /bin/bash "$LOOP_CTL" "${arg_arr[@]}" --no-link
+      assert_exit_code "SC-06: executable audit_cmd (${sub_args} --no-link)" 0 "$LAST_RC"
+      ;;
+    *)
+      fail_case "SC-06: audit_cmd must invoke bash scripts/loop-ctl.sh, got: ${raw_cmd}"
+      ;;
+  esac
+done <<EOF
+${SC06_CMDS}
+EOF
+if [ "$SC06_CMD_IDX" -ge 3 ]; then
+  pass_case "SC-06: all ${SC06_CMD_IDX} unique hud-snapshot terminal commands executed exit 0"
+else
+  fail_case "SC-06: expected at least 3 unique terminal commands in hud-snapshot, got ${SC06_CMD_IDX}"
+fi
 
 if command -v node >/dev/null 2>&1; then
   if python3 -B - "$DASH_HTML" <<'PY' | node --check -
@@ -581,6 +650,163 @@ PY
     pass_case "SC-06: inline ES6 script syntax verified via node --check -"
   else
     fail_case "SC-06: inline ES6 script failed node --check -"
+  fi
+
+  if python3 -B - "$DASH_HTML" <<'PY' | node -
+import json, re, sys
+html_text = open(sys.argv[1], encoding="utf-8").read()
+snap_match = re.search(
+    r'<script\s+id="hud-snapshot"\s+type="application/json">(.*?)</script>',
+    html_text,
+    re.DOTALL,
+)
+scripts = re.findall(r"<script([^>]*)>(.*?)</script>", html_text, re.DOTALL)
+assert snap_match is not None and len(scripts) == 2
+shim_prefix = r"""
+const assert = require("assert");
+const snapJson = """ + json.dumps(snap_match.group(1)) + r""";
+const snapObj = JSON.parse(snapJson);
+
+class ClassList {
+  constructor(el) { this.el = el; this.set = new Set(); }
+  _sync() { this.el._className = Array.from(this.set).join(" "); }
+  add(c) { this.set.add(c); this._sync(); }
+  remove(c) { this.set.delete(c); this._sync(); }
+  toggle(c, force) {
+    const on = force === undefined ? !this.set.has(c) : Boolean(force);
+    if (on) this.set.add(c); else this.set.delete(c);
+    this._sync();
+    return on;
+  }
+  contains(c) { return this.set.has(c); }
+}
+
+class FakeEl {
+  constructor(tag, id, cls, attrs) {
+    this.tagName = String(tag || "div").toUpperCase();
+    this.id = id || "";
+    this._className = cls || "";
+    this.classList = new ClassList(this);
+    if (cls) cls.split(/\s+/).filter(Boolean).forEach((c) => this.classList.add(c));
+    this.attrs = Object.assign({}, attrs || {});
+    this.children = [];
+    this.listeners = {};
+    this._textContent = "";
+    this.scrollTop = 0;
+    this.scrollHeight = 100;
+  }
+  get className() { return this._className; }
+  set className(v) {
+    this._className = String(v || "");
+    this.classList.set = new Set(this._className.split(/\s+/).filter(Boolean));
+  }
+  get firstChild() { return this.children[0] || null; }
+  appendChild(ch) { this.children.push(ch); return ch; }
+  removeChild(ch) {
+    const idx = this.children.indexOf(ch);
+    if (idx >= 0) this.children.splice(idx, 1);
+    return ch;
+  }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  getAttribute(k) { return Object.prototype.hasOwnProperty.call(this.attrs, k) ? this.attrs[k] : null; }
+  addEventListener(type, fn) {
+    if (!this.listeners[type]) this.listeners[type] = [];
+    this.listeners[type].push(fn);
+  }
+  trigger(type, ev) {
+    (this.listeners[type] || []).forEach((fn) => fn(ev || {}));
+  }
+  querySelectorAll(sel) {
+    const out = [];
+    const cls = sel.startsWith(".") ? sel.slice(1) : null;
+    const walk = (node) => {
+      node.children.forEach((c) => {
+        if (cls && c.classList.contains(cls)) out.push(c);
+        walk(c);
+      });
+    };
+    walk(this);
+    return out;
+  }
+  get textContent() {
+    if (this.children.length === 0) return this._textContent;
+    return this._textContent + this.children.map((c) => c.textContent).join(" ");
+  }
+  set textContent(v) {
+    this._textContent = String(v);
+    this.children = [];
+  }
+  get innerHTML() { throw new Error("forbidden innerHTML read"); }
+  set innerHTML(_v) { throw new Error("forbidden innerHTML write"); }
+}
+
+const byId = {};
+const reg = (el) => { if (el.id) byId[el.id] = el; return el; };
+
+const snapEl = reg(new FakeEl("script", "hud-snapshot"));
+snapEl.textContent = snapJson;
+const deck = new FakeEl("div", "", "command-deck", { "data-mode": "all" });
+const inspTarget = reg(new FakeEl("h2", "insp-target"));
+const inspStatus = reg(new FakeEl("span", "insp-status"));
+const inspRepo = reg(new FakeEl("code", "insp-repo"));
+const inspStage = reg(new FakeEl("strong", "insp-stage"));
+const inspVisual = reg(new FakeEl("div", "insp-visual"));
+const inspMetrics = reg(new FakeEl("dl", "insp-metrics"));
+const inspSummary = reg(new FakeEl("p", "insp-summary"));
+const inspAnomalies = reg(new FakeEl("ul", "insp-anomalies"));
+const auditLog = reg(new FakeEl("div", "audit-log"));
+
+const topoNodes = snapObj.dimensions.map((d) => new FakeEl("g", "", "topo-node", { "data-node-id": d.id }));
+const topoEdges = (snapObj.edges || []).map((e) => new FakeEl("g", "", "topo-edge", { "data-from": e.from, "data-to": e.to }));
+const stripCards = snapObj.dimensions.map((d) => new FakeEl("article", "", "dim-strip-card", { "data-node-id": d.id }));
+const modeBtns = ["all", "as-is", "shadow"].map((m) => new FakeEl("button", "", "mode-btn", { "data-filter": m }));
+
+global.window = {
+  matchMedia: () => ({ matches: true }),
+  setInterval: () => 1,
+  clearInterval: () => {}
+};
+global.document = {
+  getElementById: (id) => byId[id] || null,
+  querySelector: (sel) => (sel === ".command-deck" ? deck : null),
+  querySelectorAll: (sel) => {
+    if (sel === ".topo-node") return topoNodes;
+    if (sel === ".topo-edge") return topoEdges;
+    if (sel === ".dim-strip-card") return stripCards;
+    if (sel === ".mode-btn") return modeBtns;
+    return [];
+  },
+  createElement: (tag) => new FakeEl(tag)
+};
+"""
+verify_suffix = r"""
+assert.strictEqual(topoNodes.length, 5, "expected 5 topoNodes");
+const expectedTokens = {
+  perception: ["CIRCUIT BREAKERS", "triage", "circuit_breaker", "state_gate"],
+  memory: ["DUAL MEMORY BUFFER", "L-RAG", "L-AC", "SYNC HEARTBEAT"],
+  reflection: ["SLEEP PULSE", "L1_ENABLED", "PRIVATE_DIR"],
+  experience: ["HEALTH GAUGE"],
+  learning: ["MCTS SEARCH TREE", "Root", "System 2 Expansion", "Sleep Distillation Shadow"]
+};
+topoNodes.forEach((node) => {
+  const id = node.getAttribute("data-node-id");
+  node.trigger("click");
+  assert(
+    inspVisual.children.length >= 1,
+    `node ${id}: expected insp-visual children >= 1, got ${inspVisual.children.length}`
+  );
+  const txt = inspVisual.textContent;
+  (expectedTokens[id] || []).forEach((tok) => {
+    assert(txt.includes(tok), `node ${id}: missing '${tok}' in inspVisual text: ${txt}`);
+  });
+});
+"""
+sys.stdout.write(shim_prefix + "\n" + scripts[1][1] + "\n" + verify_suffix)
+PY
+  then
+    pass_case "SC-06: inline ES6 DOM shim verified all 5 node clicks render non-empty inspector micro-viz"
+  else
+    fail_case "SC-06: inline ES6 DOM shim test failed"
   fi
 else
   printf '[SKIP] SC-06: node not installed; skipped inline ES6 syntax check\n'

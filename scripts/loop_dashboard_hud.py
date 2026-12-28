@@ -310,41 +310,37 @@ def _normalize_subsystems(payload: Mapping[str, Any]) -> Dict[str, Dict[str, Any
     return normalized
 
 
-def _build_health_gauge(stale_count: Optional[int]) -> Dict[str, Any]:
+def _build_health_gauge(
+    stale_count: Optional[int], total_entries: Optional[int] = None
+) -> Dict[str, Any]:
     """Compute segmented health bar slots.
 
     When stale_count is a non-negative integer, amber_count equals the exact
-    real stale_count (bounded only against extreme pathological values) and
-    never fakes an unknown (None) value as 0.
+    real stale_count (no artificial cap) and total_segments is
+    max(total_entries or 0, stale_count, 10). Never fakes an unknown (None)
+    value as 0.
     """
+    base_total = total_entries if (total_entries is not None and total_entries > 0) else 0
     if stale_count is None or stale_count < 0:
         return {
             "known": False,
             "stale_count": None,
             "amber_count": 0,
             "ok_count": 0,
-            "total_segments": 10,
+            "total_segments": max(base_total, 10),
             "label": "STALE: UNKNOWN",
         }
-    if stale_count == 0:
-        return {
-            "known": True,
-            "stale_count": 0,
-            "amber_count": 0,
-            "ok_count": 10,
-            "total_segments": 10,
-            "label": "0 STALE // NOMINAL",
-        }
-    amber_count = min(stale_count, 60)
-    total_segments = 10 if amber_count <= 10 else amber_count + 2
-    ok_count = max(0, total_segments - amber_count)
+    total_segments = max(base_total, stale_count, 10)
+    amber_count = stale_count
+    ok_count = total_segments - amber_count
+    label = "0 STALE // NOMINAL" if stale_count == 0 else f"{stale_count} STALE"
     return {
         "known": True,
         "stale_count": stale_count,
         "amber_count": amber_count,
         "ok_count": ok_count,
         "total_segments": total_segments,
-        "label": f"{stale_count} STALE",
+        "label": label,
     }
 
 
@@ -444,8 +440,8 @@ def _normalize_dimensions(
                 for b in breakers
                 if b["tone"] != "ok"
             ]
-            micro: Dict[str, Any] = {"kind": "breakers", "breakers": breakers}
-            audit_cmd = "$ ./loop-ctl.sh status --subsystem workflow --read-only"
+            micro: Dict[str, Any] = {"kind": "circuit_breakers", "breakers": breakers}
+            audit_cmd = "bash scripts/loop-ctl.sh doctor --json"
             audit_logs = [
                 f"workflow[{wf['status']}]: triage={caps['triage']} breaker={caps['circuit_breaker']} gate={caps['state_gate']}",
                 f"workflow.dispatch: stage={stage} reason={wf['reason']}",
@@ -479,14 +475,15 @@ def _normalize_dimensions(
             elif pending["ticker_level"] in ("unknown", "unavailable"):
                 anomalies.append(f"pending queue state={pending['ticker_count_label']}")
             micro = {
-                "kind": "buffer",
+                "kind": "dual_buffer",
                 "rag_status": rag["status"],
                 "rag_tone": _status_tone(rag["status"]),
                 "ac_status": ac["status"],
                 "ac_tone": _status_tone(ac["status"]),
                 "pending_label": p_val,
+                "sync_mode": pending["source"],
             }
-            audit_cmd = "$ ./pre-audit-pending.sh --read-only --json"
+            audit_cmd = "bash scripts/loop-ctl.sh status --json"
             audit_logs = [
                 f"rag-harness[{rag['status']}]: {pending['line']}",
                 f"agent-context[{ac['status']}]: lifecycle={ac['memory_lifecycle']}",
@@ -517,12 +514,12 @@ def _normalize_dimensions(
             elif l1_val == "UNKNOWN":
                 anomalies.append("System 1 L1 reflex flag is UNKNOWN")
             micro = {
-                "kind": "dormant",
+                "kind": "sleep_pulse",
                 "status": kevh["status"],
                 "l1_enabled": l1_val,
                 "private_dir": priv_val,
             }
-            audit_cmd = "$ ./scripts/health_check.sh --shadow --read-only"
+            audit_cmd = "bash scripts/loop-ctl.sh doctor --json"
             audit_logs = [
                 f"kev-harness[{kevh['status']}]: l1_enabled={l1_val} private_dir={priv_val}",
                 "kev-harness.mode: To-Be/Shadow dormant pulse active",
@@ -543,7 +540,7 @@ def _normalize_dimensions(
                 f"stale={stale_txt}, conflicts={conf_txt}, "
                 f"pending={pending['state']}{p_cnt_suffix}"
             )
-            gauge = _build_health_gauge(stale_c)
+            gauge = _build_health_gauge(stale_c, total_c)
             metrics = [
                 {"label": "STALE_ENTRIES", "value": stale_txt, "tone": "warn" if (stale_c is not None and stale_c > 0) else ("ok" if stale_c == 0 else "unknown")},
                 {"label": "CONFLICTS", "value": conf_txt, "tone": "off" if (conf_c is not None and conf_c > 0) else ("ok" if conf_c == 0 else "unknown")},
@@ -567,7 +564,7 @@ def _normalize_dimensions(
                 "conflicts_text": conf_txt,
                 "pending_text": pending["ticker_count_label"],
             }
-            audit_cmd = f"$ ./ac-lifecycle-audit.py --as-of {as_of} --read-only"
+            audit_cmd = "bash scripts/loop-ctl.sh pending --json"
             audit_logs = [
                 f"agent-context[{ac['status']}]: stale={stale_txt} conflicts={conf_txt} total={total_txt}",
                 f"rag-harness.queue: {pending['line']}",
@@ -587,11 +584,11 @@ def _normalize_dimensions(
             elif _status_tone(mcts["status"]) != "ok":
                 anomalies.append(f"mcts-dual-system status={mcts['status']} ({mcts['reason']})")
             micro = {
-                "kind": "mcts",
+                "kind": "mcts_tree",
                 "status": mcts["status"],
                 "engine": "L2 MCTS + sleep distillation",
             }
-            audit_cmd = "$ ./scripts/verify_arch.py --shadow --read-only"
+            audit_cmd = "bash scripts/loop-ctl.sh status --json"
             audit_logs = [
                 f"mcts-dual-system[{mcts['status']}]: L2 MCTS + sleep distillation",
                 f"mcts-dual-system.detail: reason={mcts['reason']}",
@@ -708,7 +705,7 @@ def _render_svg_micro(dim: Mapping[str, Any]) -> str:
     micro = dim["micro"]
     kind = micro["kind"]
 
-    if kind == "breakers":
+    if kind in ("circuit_breakers", "breakers"):
         parts: List[str] = ["<g class=\"svg-micro svg-micro-breakers\" transform=\"translate(-68, 10)\">"]
         for idx, brk in enumerate(micro["breakers"]):
             ox = idx * 46
@@ -723,7 +720,7 @@ def _render_svg_micro(dim: Mapping[str, Any]) -> str:
         parts.append("</g>")
         return "".join(parts)
 
-    if kind == "buffer":
+    if kind in ("dual_buffer", "buffer"):
         rag_cls = "buf-ok" if micro["rag_tone"] == "ok" else "buf-warn"
         ac_cls = "buf-ok" if micro["ac_tone"] == "ok" else "buf-warn"
         return (
@@ -736,7 +733,7 @@ def _render_svg_micro(dim: Mapping[str, Any]) -> str:
             "</g>"
         )
 
-    if kind == "dormant":
+    if kind in ("sleep_pulse", "dormant"):
         priv = micro["private_dir"]
         priv_cls = "svg-pill-warn" if priv == "UNSET" else "svg-pill-ok"
         return (
@@ -750,22 +747,49 @@ def _render_svg_micro(dim: Mapping[str, Any]) -> str:
 
     if kind == "health_gauge":
         gauge = micro["gauge"]
-        total = min(gauge["total_segments"], 10)
-        amber = min(gauge["amber_count"], total) if gauge["known"] else 0
+        total = max(1, int(gauge["total_segments"]))
+        amber = int(gauge["amber_count"]) if gauge["known"] else 0
+        if total <= 10:
+            cols = total
+            rows = 1
+            gap_x = 3.0
+            gap_y = 0.0
+            cell_h = 12.0
+        elif total <= 24:
+            rows = 2
+            cols = (total + rows - 1) // rows
+            gap_x = 2.0
+            gap_y = 2.0
+            cell_h = 6.5
+        else:
+            rows = min(6, max(3, (total + 23) // 24))
+            cols = (total + rows - 1) // rows
+            gap_x = 1.2
+            gap_y = 1.5
+            cell_h = max(1.5, (16.0 - (rows - 1) * gap_y) / rows)
+
+        cell_w = max(1.5, (138.0 - max(0, cols - 1) * gap_x) / cols)
         parts = ["<g class=\"svg-micro svg-micro-gauge\" transform=\"translate(-70, 9)\">"]
         for i in range(total):
-            rx = i * 14
+            col = i % cols
+            row = i // cols
+            rx = round(col * (cell_w + gap_x), 2)
+            ry = round(row * (cell_h + gap_y), 2)
             if not gauge["known"]:
                 seg_cls = "svg-seg-unk"
+                seg_kind = "unknown"
             elif i < amber:
                 seg_cls = "svg-seg-warn"
+                seg_kind = "stale"
             else:
                 seg_cls = "svg-seg-ok"
+                seg_kind = "ok"
             parts.append(
-                f"<rect class=\"svg-seg {seg_cls}\" x=\"{rx}\" y=\"0\" width=\"11\" height=\"12\" rx=\"1\"/>"
+                f"<rect class=\"svg-seg {seg_cls}\" data-seg=\"{seg_kind}\" "
+                f"x=\"{rx}\" y=\"{ry}\" width=\"{round(cell_w, 2)}\" height=\"{round(cell_h, 2)}\" rx=\"1\"/>"
             )
         parts.append(
-            f"<text class=\"svg-micro-lbl\" x=\"70\" y=\"24\" text-anchor=\"middle\">{_esc(gauge['label'])}</text>"
+            f"<text class=\"svg-micro-lbl\" x=\"69\" y=\"27\" text-anchor=\"middle\">{_esc(gauge['label'])}</text>"
             "</g>"
         )
         return "".join(parts)
@@ -1507,6 +1531,201 @@ body {
   background: rgba(255, 42, 133, 0.22);
   border: 1px solid rgba(255, 42, 133, 0.6);
 }
+.viz-box {
+  background: rgba(7, 8, 15, 0.8);
+  border: 1px solid rgba(0, 240, 255, 0.24);
+  padding: 10px 12px;
+  margin-bottom: 10px;
+}
+.viz-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  margin-bottom: 8px;
+}
+.viz-title { color: var(--muted); }
+.viz-meta { color: var(--neon-cyan); font-weight: 700; }
+.viz-brk-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.viz-brk-row {
+  display: grid;
+  grid-template-columns: 10px minmax(92px, 1fr) 36px auto;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: 0.74rem;
+  padding: 4px 6px;
+  background: rgba(13, 16, 33, 0.75);
+  border: 1px solid rgba(0, 240, 255, 0.16);
+}
+.viz-led {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+}
+.viz-led.tone-ok { background: var(--neon-cyan); box-shadow: 0 0 6px var(--neon-cyan); }
+.viz-led.tone-warn { background: var(--neon-yellow); box-shadow: 0 0 6px var(--neon-yellow); }
+.viz-led.tone-shadow { background: var(--neon-purple); box-shadow: 0 0 6px var(--neon-purple); }
+.viz-led.tone-unknown, .viz-led.tone-off { background: var(--neon-magenta); box-shadow: 0 0 6px var(--neon-magenta); }
+.viz-brk-name { color: var(--text); }
+.viz-brk-switch {
+  display: inline-flex;
+  align-items: center;
+  width: 34px;
+  height: 14px;
+  padding: 2px;
+  border: 1px solid rgba(0, 240, 255, 0.45);
+  background: rgba(0, 240, 255, 0.12);
+}
+.viz-brk-switch.tone-ok { justify-content: flex-end; }
+.viz-brk-switch.tone-warn { justify-content: flex-start; border-color: var(--neon-yellow); background: rgba(252, 238, 10, 0.14); }
+.viz-brk-switch.tone-off, .viz-brk-switch.tone-unknown { justify-content: flex-start; border-color: var(--neon-magenta); background: rgba(255, 42, 133, 0.16); }
+.viz-brk-knob {
+  width: 10px;
+  height: 8px;
+  background: var(--neon-cyan);
+  display: inline-block;
+}
+.viz-brk-switch.tone-warn .viz-brk-knob { background: var(--neon-yellow); }
+.viz-brk-switch.tone-off .viz-brk-knob,
+.viz-brk-switch.tone-unknown .viz-brk-knob { background: var(--neon-magenta); }
+.viz-brk-state { color: var(--muted); text-transform: uppercase; font-size: 0.7rem; }
+.viz-buf-slots {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.viz-buf-row {
+  display: grid;
+  grid-template-columns: 56px 1fr auto;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+}
+.viz-buf-tag { color: var(--text); font-weight: 700; }
+.viz-buf-track {
+  height: 10px;
+  background: rgba(7, 8, 15, 0.9);
+  border: 1px solid rgba(0, 240, 255, 0.25);
+  position: relative;
+  overflow: hidden;
+}
+.viz-buf-fill {
+  display: block;
+  height: 100%;
+  width: 82%;
+  background: rgba(0, 240, 255, 0.5);
+}
+.viz-buf-fill.tone-warn { width: 55%; background: rgba(252, 238, 10, 0.55); }
+.viz-buf-fill.tone-off, .viz-buf-fill.tone-unknown { width: 30%; background: rgba(255, 42, 133, 0.55); }
+.viz-buf-val { color: var(--neon-cyan); text-transform: uppercase; }
+.viz-hb-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  color: var(--muted);
+}
+.viz-hb-track {
+  flex: 1;
+  height: 6px;
+  background: rgba(0, 240, 255, 0.12);
+  border: 1px solid rgba(0, 240, 255, 0.25);
+  position: relative;
+  overflow: hidden;
+}
+.viz-hb-pulse {
+  display: block;
+  width: 38%;
+  height: 100%;
+  background: linear-gradient(90deg, transparent, var(--neon-cyan), transparent);
+}
+.viz-pulse-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+}
+.viz-pulse-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--neon-purple);
+  box-shadow: 0 0 8px var(--neon-purple);
+}
+.viz-pulse-bar {
+  flex: 1;
+  height: 8px;
+  border: 1px solid var(--border-purple);
+  background: rgba(185, 103, 255, 0.12);
+  overflow: hidden;
+}
+.viz-pulse-wave {
+  display: block;
+  width: 55%;
+  height: 100%;
+  background: linear-gradient(90deg, rgba(185, 103, 255, 0.2), rgba(185, 103, 255, 0.75));
+}
+.viz-pulse-lbl { color: #d8b4fe; }
+.viz-sleep-flags {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 8px;
+}
+.viz-flag {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 5px 8px;
+  background: rgba(13, 16, 33, 0.78);
+  border: 1px solid var(--border-purple);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+}
+.viz-flag-k { color: var(--muted); }
+.viz-flag-v { color: #e9d5ff; font-weight: 700; }
+.viz-flag-v.tone-warn { color: var(--neon-amber); }
+.viz-flag-v.tone-ok { color: var(--neon-cyan); }
+.viz-mcts-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.viz-mcts-node {
+  display: grid;
+  grid-template-columns: 10px 26px 1fr auto;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  background: rgba(13, 16, 33, 0.78);
+  border: 1px solid var(--border-purple);
+}
+.viz-mcts-node.is-branch { margin-left: 14px; }
+.viz-mcts-node.is-leaf { margin-left: 28px; border-style: dashed; }
+.viz-mcts-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #e9d5ff;
+  box-shadow: 0 0 6px var(--neon-purple);
+}
+.viz-mcts-tag { color: var(--muted); }
+.viz-mcts-name { color: var(--text); }
+.viz-mcts-state { color: #d8b4fe; font-size: 0.68rem; text-transform: uppercase; }
 .kv-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
@@ -1564,6 +1783,7 @@ body {
 }
 .term-line { margin-bottom: 3px; word-break: break-word; }
 .term-cmd { color: var(--neon-cyan); }
+.term-cmd::before { content: "$ "; opacity: 0.72; }
 .term-out { color: #a8d8ea; }
 .term-line.is-focus { color: var(--neon-yellow); }
 .ticker-bar {
@@ -1759,51 +1979,174 @@ _HUD_JS = """
     }, 25);
   };
 
+  const makeEl = (tag, className, text) => {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  };
+
   const renderInspectorVisual = (dim) => {
     if (!inspVisual) return;
     while (inspVisual.firstChild) {
       inspVisual.removeChild(inspVisual.firstChild);
     }
     const micro = dim.micro || {};
-    if (micro.kind !== "health_gauge" || !micro.gauge) {
+    const kind = String(micro.kind || "");
+
+    if (kind === "circuit_breakers" || kind === "breakers") {
+      const box = makeEl("div", "viz-box viz-breakers");
+      const head = makeEl("div", "viz-head");
+      head.appendChild(makeEl("span", "viz-title", "> CIRCUIT BREAKERS"));
+      head.appendChild(makeEl("span", "viz-meta", "WORKFLOW // 3-GATE"));
+      box.appendChild(head);
+
+      const list = makeEl("div", "viz-brk-list");
+      const breakers = Array.isArray(micro.breakers) && micro.breakers.length > 0
+        ? micro.breakers
+        : [
+            { code: "TRI", name: "triage", status: "UNKNOWN", tone: "unknown" },
+            { code: "BRK", name: "circuit_breaker", status: "UNKNOWN", tone: "unknown" },
+            { code: "GAT", name: "state_gate", status: "UNKNOWN", tone: "unknown" }
+          ];
+      breakers.forEach((brk) => {
+        const tone = String(brk.tone || "unknown");
+        const row = makeEl("div", "viz-brk-row tone-" + tone);
+        row.appendChild(makeEl("span", "viz-led tone-" + tone));
+        row.appendChild(makeEl("span", "viz-brk-name", String(brk.name || brk.code || "")));
+        const sw = makeEl("span", "viz-brk-switch tone-" + tone);
+        sw.appendChild(makeEl("span", "viz-brk-knob"));
+        row.appendChild(sw);
+        row.appendChild(makeEl("span", "viz-brk-state", String(brk.status || "UNKNOWN")));
+        list.appendChild(row);
+      });
+      box.appendChild(list);
+      inspVisual.appendChild(box);
+      return;
+    }
+
+    if (kind === "dual_buffer" || kind === "buffer") {
+      const box = makeEl("div", "viz-box viz-buffer");
+      const head = makeEl("div", "viz-head");
+      head.appendChild(makeEl("span", "viz-title", "> DUAL MEMORY BUFFER"));
+      head.appendChild(makeEl("span", "viz-meta", "PENDING: " + String(micro.pending_label || "UNKNOWN")));
+      box.appendChild(head);
+
+      const slots = makeEl("div", "viz-buf-slots");
+      const entries = [
+        { tag: "L-RAG", status: micro.rag_status, tone: micro.rag_tone },
+        { tag: "L-AC", status: micro.ac_status, tone: micro.ac_tone }
+      ];
+      entries.forEach((entry) => {
+        const tone = String(entry.tone || "unknown");
+        const row = makeEl("div", "viz-buf-row tone-" + tone);
+        row.appendChild(makeEl("span", "viz-buf-tag", entry.tag));
+        const track = makeEl("span", "viz-buf-track");
+        track.appendChild(makeEl("span", "viz-buf-fill tone-" + tone));
+        row.appendChild(track);
+        row.appendChild(makeEl("span", "viz-buf-val", String(entry.status || "UNKNOWN")));
+        slots.appendChild(row);
+      });
+      box.appendChild(slots);
+
+      const hbRow = makeEl("div", "viz-hb-row");
+      hbRow.appendChild(makeEl("span", "viz-hb-lbl", "SYNC HEARTBEAT"));
+      const hbTrack = makeEl("span", "viz-hb-track");
+      hbTrack.appendChild(makeEl("span", "viz-hb-pulse"));
+      hbRow.appendChild(hbTrack);
+      hbRow.appendChild(makeEl("span", "viz-hb-mode", String(micro.sync_mode || "snapshot")));
+      box.appendChild(hbRow);
+
+      inspVisual.appendChild(box);
+      return;
+    }
+
+    if (kind === "sleep_pulse" || kind === "dormant") {
+      const box = makeEl("div", "viz-box viz-sleep");
+      const head = makeEl("div", "viz-head");
+      head.appendChild(makeEl("span", "viz-title", "> SLEEP PULSE // SHADOW"));
+      head.appendChild(makeEl("span", "viz-meta", String(micro.status || "UNKNOWN")));
+      box.appendChild(head);
+
+      const pulseRow = makeEl("div", "viz-pulse-row");
+      pulseRow.appendChild(makeEl("span", "viz-pulse-dot"));
+      const pulseBar = makeEl("span", "viz-pulse-bar");
+      pulseBar.appendChild(makeEl("span", "viz-pulse-wave"));
+      pulseRow.appendChild(pulseBar);
+      pulseRow.appendChild(makeEl("span", "viz-pulse-lbl", "DORMANT PULSE"));
+      box.appendChild(pulseRow);
+
+      const flags = makeEl("div", "viz-sleep-flags");
+      const l1Val = String(micro.l1_enabled || "UNKNOWN");
+      const f1 = makeEl("div", "viz-flag");
+      f1.appendChild(makeEl("span", "viz-flag-k", "L1_ENABLED"));
+      f1.appendChild(makeEl("span", "viz-flag-v " + (l1Val === "True" ? "tone-ok" : ""), l1Val));
+      flags.appendChild(f1);
+
+      const privVal = String(micro.private_dir || "UNSET");
+      const f2 = makeEl("div", "viz-flag");
+      f2.appendChild(makeEl("span", "viz-flag-k", "PRIVATE_DIR"));
+      f2.appendChild(makeEl("span", "viz-flag-v " + (privVal === "UNSET" ? "tone-warn" : "tone-ok"), privVal));
+      flags.appendChild(f2);
+      box.appendChild(flags);
+
+      inspVisual.appendChild(box);
+      return;
+    }
+
+    if (kind === "mcts_tree" || kind === "mcts") {
+      const box = makeEl("div", "viz-box viz-mcts");
+      const head = makeEl("div", "viz-head");
+      head.appendChild(makeEl("span", "viz-title", "> MCTS SEARCH TREE"));
+      head.appendChild(makeEl("span", "viz-meta", String(micro.status || "UNKNOWN")));
+      box.appendChild(head);
+
+      const tree = makeEl("div", "viz-mcts-tree");
+      const levels = [
+        { tag: "L0", name: "Root", state: String(micro.status || "shadow"), cls: "is-root" },
+        { tag: "L1", name: "System 2 Expansion", state: String(micro.engine || "L2 MCTS"), cls: "is-branch" },
+        { tag: "L2", name: "Sleep Distillation Shadow", state: "SHADOW SIM", cls: "is-leaf" }
+      ];
+      levels.forEach((lv) => {
+        const node = makeEl("div", "viz-mcts-node " + lv.cls);
+        node.appendChild(makeEl("span", "viz-mcts-dot"));
+        node.appendChild(makeEl("span", "viz-mcts-tag", lv.tag));
+        node.appendChild(makeEl("span", "viz-mcts-name", lv.name));
+        node.appendChild(makeEl("span", "viz-mcts-state", lv.state));
+        tree.appendChild(node);
+      });
+      box.appendChild(tree);
+      inspVisual.appendChild(box);
+      return;
+    }
+
+    if (kind !== "health_gauge" || !micro.gauge) {
       return;
     }
     const gauge = micro.gauge;
-    const box = document.createElement("div");
-    box.className = "gauge-box";
+    const box = makeEl("div", "gauge-box");
 
-    const head = document.createElement("div");
-    head.className = "gauge-head";
-    const title = document.createElement("span");
-    title.className = "gauge-title";
-    title.textContent = "> HEALTH GAUGE";
-    const label = document.createElement("span");
-    label.className = "gauge-label";
-    label.textContent = String(gauge.label || "");
-    head.appendChild(title);
-    head.appendChild(label);
+    const head = makeEl("div", "gauge-head");
+    head.appendChild(makeEl("span", "gauge-title", "> HEALTH GAUGE"));
+    head.appendChild(makeEl("span", "gauge-label", String(gauge.label || "")));
 
-    const bar = document.createElement("div");
-    bar.className = "health-bar";
+    const bar = makeEl("div", "health-bar");
     bar.setAttribute("role", "img");
     bar.setAttribute("aria-label", String(gauge.label || ""));
     if (!gauge.known) {
       for (let i = 0; i < (gauge.total_segments || 10); i += 1) {
-        const seg = document.createElement("span");
-        seg.className = "health-seg seg-unknown";
+        const seg = makeEl("span", "health-seg seg-unknown");
         seg.setAttribute("data-seg", "unknown");
         bar.appendChild(seg);
       }
     } else {
       for (let i = 0; i < (gauge.amber_count || 0); i += 1) {
-        const seg = document.createElement("span");
-        seg.className = "health-seg seg-amber";
+        const seg = makeEl("span", "health-seg seg-amber");
         seg.setAttribute("data-seg", "stale");
         bar.appendChild(seg);
       }
       for (let i = 0; i < (gauge.ok_count || 0); i += 1) {
-        const seg = document.createElement("span");
-        seg.className = "health-seg seg-ok";
+        const seg = makeEl("span", "health-seg seg-ok");
         seg.setAttribute("data-seg", "ok");
         bar.appendChild(seg);
       }
