@@ -579,11 +579,17 @@ assert "STATUS: UNKNOWN" in unk_html and "ticker-unknown" in unk_html, "unknown 
 assert "STATUS: NOMINAL" not in unk_html, "unknown state must not fake NOMINAL"
 assert "PENDING RAG APPROVALS: [ <strong>UNKNOWN</strong> ]" in unk_html, "unknown ticker count must display UNKNOWN, not 0"
 
-# Verify audit_cmd in hud-snapshot has no fictional flags and only real loop-ctl.sh commands
+# Verify audit_cmd in hud-snapshot has no fictional flags, leaks no host paths, and redacts absolute overrides as <path>
 for dim in snap["dimensions"]:
     cmd = dim.get("audit_cmd", "")
     assert cmd.startswith("bash scripts/loop-ctl.sh "), f"unexpected audit_cmd: {cmd}"
-    assert "<path>" not in cmd, f"sanitized <path> token leaked into audit_cmd: {cmd}"
+    assert "/Users/" not in cmd and "/home/" not in cmd, f"host path leaked into audit_cmd: {cmd}"
+    assert "--workflow-root <path>" in cmd and "--rag-root <path>" in cmd, (
+        f"expected redacted <path> overrides in audit_cmd: {cmd}"
+    )
+    assert "snapshot.overrides: host absolute paths redacted as <path>" in dim.get("audit_logs", []), (
+        f"missing snapshot.overrides redaction notice in audit_logs for {dim.get('id')}"
+    )
     for bad_flag in ("--subsystem", "--read-only"):
         assert bad_flag not in cmd, f"fictional CLI flag {bad_flag} found in audit_cmd: {cmd}"
 PY
@@ -653,6 +659,84 @@ if [ "$SC06_CMD_IDX" -ge 3 ]; then
 else
   fail_case "SC-06: expected at least 3 unique terminal commands in hud-snapshot, got ${SC06_CMD_IDX}"
 fi
+
+# Verify linked-mode custom source overrides (relative paths preserved, /nonexistent redacted, verbatim audit_cmd matches snapshot)
+SC06_ORIG_PWD="$(pwd -P)"
+cd "$REPO_ROOT"
+LOOP_CTL_DISABLE_SIBLING_AUTODISCOVER=1 WORKFLOW_CONFIG="/nonexistent/roles.conf" MOCK_PENDING_MODE="count" run_capture \
+  "${WORK_TMP}/sc06_linked_adv.out" "${WORK_TMP}/sc06_linked_adv.err" \
+  /bin/bash "$LOOP_CTL" dashboard --json \
+  --workflow-root tests/fixtures/loop_ctl/mock_workflow \
+  --rag-root tests/fixtures/loop_ctl/mock_rag \
+  --ac-root /nonexistent \
+  --kevh-root /nonexistent \
+  --mcts-root /nonexistent
+assert_exit_code "SC-06: linked custom sources dashboard --json" 0 "$LAST_RC"
+assert_no_host_path_leak "SC-06: linked custom sources stdout" "${WORK_TMP}/sc06_linked_adv.out"
+
+SC06_EXP_CMD=$(python3 -B - "${WORK_TMP}/sc06_linked_adv.out" "${WORK_TMP}/sc06_linked_adv.html" <<'PY'
+import json, re, sys
+dash = json.load(open(sys.argv[1], encoding="utf-8"))
+assert dash["mode"] == "linked", dash["mode"]
+assert dash["pending_approvals"]["state"] == "count", dash["pending_approvals"]
+assert dash["pending_approvals"]["count"] == 2, dash["pending_approvals"]
+
+html_text = dash["html"]
+open(sys.argv[2], "w", encoding="utf-8").write(html_text)
+assert "/Users/" not in html_text and "/home/" not in html_text, "host path leaked in linked HTML"
+assert "/nonexistent" not in html_text, "raw /nonexistent leaked in linked HTML"
+
+snap_match = re.search(
+    r'<script\s+id="hud-snapshot"\s+type="application/json">(.*?)</script>',
+    html_text,
+    re.DOTALL,
+)
+assert snap_match is not None, "missing hud-snapshot in linked HTML"
+snap = json.loads(snap_match.group(1))
+assert snap["mode"] == "linked", snap["mode"]
+dims = {d["id"]: d for d in snap["dimensions"]}
+
+exp = dims["experience"]
+exp_cmd = exp["audit_cmd"]
+assert "--workflow-root tests/fixtures/loop_ctl/mock_workflow" in exp_cmd, exp_cmd
+assert "--rag-root tests/fixtures/loop_ctl/mock_rag" in exp_cmd, exp_cmd
+assert "/nonexistent" not in exp_cmd and "<path>" not in exp_cmd, exp_cmd
+assert "snapshot.overrides: host absolute paths redacted as <path>" not in exp.get("audit_logs", []), exp
+
+for did in ("perception", "reflection", "memory", "learning"):
+    d = dims[did]
+    assert "--ac-root <path>" in d["audit_cmd"], (did, d["audit_cmd"])
+    assert "/nonexistent" not in d["audit_cmd"], (did, d["audit_cmd"])
+    assert "snapshot.overrides: host absolute paths redacted as <path>" in d.get("audit_logs", []), (did, d)
+
+print(exp_cmd)
+PY
+)
+assert_no_host_path_leak "SC-06: linked custom sources html" "${WORK_TMP}/sc06_linked_adv.html"
+
+case "$SC06_EXP_CMD" in
+  "bash scripts/loop-ctl.sh "*)
+    exp_sub_args="${SC06_EXP_CMD#bash scripts/loop-ctl.sh }"
+    read -r -a exp_arg_arr <<< "$exp_sub_args"
+    LOOP_CTL_DISABLE_SIBLING_AUTODISCOVER=1 WORKFLOW_CONFIG="/nonexistent/roles.conf" MOCK_PENDING_MODE="count" run_capture \
+      "${WORK_TMP}/sc06_linked_exp_cmd.out" "${WORK_TMP}/sc06_linked_exp_cmd.err" \
+      /bin/bash "$LOOP_CTL" "${exp_arg_arr[@]}"
+    assert_exit_code "SC-06: verbatim linked experience audit_cmd" 0 "$LAST_RC"
+    assert_no_host_path_leak "SC-06: verbatim linked experience audit_cmd stdout" "${WORK_TMP}/sc06_linked_exp_cmd.out"
+    python3 -B - "${WORK_TMP}/sc06_linked_exp_cmd.out" <<'PY'
+import json, sys
+out = json.load(open(sys.argv[1], encoding="utf-8"))
+assert out["mode"] == "linked", out
+pa = out["pending_approvals"]
+assert pa["state"] == "count" and pa["count"] == 2, pa
+PY
+    pass_case "SC-06: linked custom sources verbatim experience audit_cmd executed exit 0 and matched snapshot"
+    ;;
+  *)
+    fail_case "SC-06: unexpected linked experience audit_cmd: ${SC06_EXP_CMD}"
+    ;;
+esac
+cd "$SC06_ORIG_PWD"
 
 if command -v node >/dev/null 2>&1; then
   if python3 -B - "$DASH_HTML" <<'PY' | node --check -
@@ -815,6 +899,52 @@ topoNodes.forEach((node) => {
   (expectedTokens[id] || []).forEach((tok) => {
     assert(txt.includes(tok), `node ${id}: missing '${tok}' in inspVisual text: ${txt}`);
   });
+});
+
+// Keyboard activation (Enter / Space) on topoNodes and stripCards
+const percNode = topoNodes.find((n) => n.getAttribute("data-node-id") === "perception");
+let enterPrevented = false;
+percNode.trigger("keydown", { key: "Enter", preventDefault: () => { enterPrevented = true; } });
+assert.strictEqual(enterPrevented, true, "Enter on topoNode must call preventDefault");
+assert(inspTarget.textContent.includes("Perception & Routing"), "Enter on perception must update inspector");
+assert(inspVisual.textContent.includes("CIRCUIT BREAKERS"), "Enter on perception must render micro-viz");
+
+const memCard = stripCards.find((c) => c.getAttribute("data-node-id") === "memory");
+let spacePrevented = false;
+memCard.trigger("keydown", { key: " ", preventDefault: () => { spacePrevented = true; } });
+assert.strictEqual(spacePrevented, true, "Space on stripCard must call preventDefault");
+assert(inspTarget.textContent.includes("Dual-Layer Memory"), "Space on memory card must update inspector");
+assert(inspVisual.textContent.includes("DUAL MEMORY BUFFER"), "Space on memory card must render micro-viz");
+
+// Mode switch buttons (ALL / AS-IS / SHADOW)
+const findModeBtn = (f) => modeBtns.find((b) => b.getAttribute("data-filter") === f);
+["as-is", "shadow", "all"].forEach((targetMode) => {
+  const btn = findModeBtn(targetMode);
+  btn.trigger("click");
+  assert.strictEqual(deck.getAttribute("data-mode"), targetMode, `deck data-mode must become ${targetMode}`);
+  modeBtns.forEach((b) => {
+    const active = b === btn;
+    assert.strictEqual(b.classList.contains("is-active"), active, `modeBtn ${b.getAttribute("data-filter")} is-active`);
+    assert.strictEqual(b.getAttribute("aria-selected"), active ? "true" : "false");
+    assert.strictEqual(b.getAttribute("aria-pressed"), active ? "true" : "false");
+  });
+});
+
+// Hover highlighting (mouseenter / mouseleave)
+percNode.trigger("mouseenter");
+const learnNode = topoNodes.find((n) => n.getAttribute("data-node-id") === "learning");
+assert(learnNode.classList.contains("is-dimmed"), "unrelated node learning must be dimmed when hovering perception");
+assert(!percNode.classList.contains("is-dimmed"), "hovered node perception must not be dimmed");
+topoEdges.forEach((edge) => {
+  const hit = edge.getAttribute("data-from") === "perception" || edge.getAttribute("data-to") === "perception";
+  assert.strictEqual(edge.classList.contains("is-connected"), hit, "connected edge highlight mismatch");
+  assert.strictEqual(edge.classList.contains("is-dimmed"), !hit, "unrelated edge dim mismatch");
+});
+percNode.trigger("mouseleave");
+topoNodes.forEach((n) => assert(!n.classList.contains("is-dimmed"), "mouseleave must clear node dim"));
+topoEdges.forEach((e) => {
+  assert(!e.classList.contains("is-dimmed"), "mouseleave must clear edge dim");
+  assert(!e.classList.contains("is-connected"), "mouseleave must clear edge highlight");
 });
 """
 sys.stdout.write(shim_prefix + "\n" + scripts[1][1] + "\n" + verify_suffix)

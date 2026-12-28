@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import html
 import json
+import re
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 __all__ = [
@@ -378,15 +379,116 @@ def _match_raw_dimensions(
     return matched
 
 
+_ALLOWED_OVERRIDE_FLAGS = frozenset({
+    "--workflow-root",
+    "--rag-root",
+    "--ac-root",
+    "--kevh-root",
+    "--mcts-root",
+    "--staging-dir",
+    "--rag-db",
+    "--ac-python",
+    "--ac-memory-dir",
+    "--ac-memory-fixture",
+    "--roles-conf",
+    "--as-of",
+})
+
+_PENDING_OVERRIDE_FLAGS = frozenset({
+    "--workflow-root",
+    "--rag-root",
+    "--staging-dir",
+    "--roles-conf",
+})
+
+_DOCTOR_OVERRIDE_FLAGS = frozenset({
+    "--workflow-root",
+    "--rag-root",
+    "--ac-root",
+    "--kevh-root",
+    "--mcts-root",
+    "--staging-dir",
+    "--rag-db",
+    "--ac-python",
+    "--roles-conf",
+})
+
+_STATUS_OVERRIDE_FLAGS = _ALLOWED_OVERRIDE_FLAGS
+
+
+def _is_safe_rel_override(raw: str) -> bool:
+    if not raw or raw.startswith("/") or ".." in raw:
+        return False
+    if "/Users/" in raw or "/home/" in raw:
+        return False
+    return bool(re.fullmatch(r"[A-Za-z0-9._/\-]+", raw))
+
+
+def _normalize_source_overrides(raw_overrides: Any) -> List[Dict[str, Any]]:
+    if not isinstance(raw_overrides, Sequence) or isinstance(raw_overrides, (str, bytes)):
+        return []
+    normalized: List[Dict[str, Any]] = []
+    for item in raw_overrides:
+        if not isinstance(item, Mapping):
+            continue
+        flag_raw = item.get("flag")
+        if not isinstance(flag_raw, str):
+            continue
+        flag = flag_raw.strip()
+        if flag not in _ALLOWED_OVERRIDE_FLAGS:
+            continue
+        val_raw = item.get("value")
+        if val_raw is None:
+            val_raw = item.get("display_value")
+        if not isinstance(val_raw, str) or not val_raw.strip():
+            continue
+        val = val_raw.strip()
+        redacted = bool(item.get("redacted", False))
+        if flag == "--as-of":
+            if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", val):
+                continue
+            normalized.append({"flag": flag, "value": val, "redacted": False})
+        elif not redacted and _is_safe_rel_override(val):
+            normalized.append({"flag": flag, "value": val, "redacted": False})
+        else:
+            normalized.append({"flag": flag, "value": "<path>", "redacted": True})
+    return normalized
+
+
+def _format_audit_cmd(
+    subcmd: str,
+    is_no_link: bool,
+    overrides: Sequence[Mapping[str, Any]],
+    allowed_flags: frozenset[str],
+) -> Tuple[str, bool]:
+    if is_no_link:
+        return f"bash scripts/loop-ctl.sh {subcmd} --no-link --json", False
+    parts = [f"bash scripts/loop-ctl.sh {subcmd} --json"]
+    has_redacted = False
+    for ov in overrides:
+        flag = ov.get("flag")
+        if flag in allowed_flags:
+            parts.append(f"{flag} {ov['value']}")
+            if ov.get("redacted"):
+                has_redacted = True
+    return " ".join(parts), has_redacted
+
+
 def _normalize_dimensions(
     payload: Mapping[str, Any],
     subsystems: Mapping[str, Mapping[str, Any]],
     pending: Mapping[str, Any],
     as_of: str,
     mode: str = "linked",
+    source_overrides: Optional[Sequence[Mapping[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
     matched = _match_raw_dimensions(payload.get("dimensions"))
-    mode_flag = " --no-link" if mode.strip().lower() in ("no-link", "standalone", "offline") else ""
+    is_no_link = mode.strip().lower() in ("no-link", "standalone", "offline")
+    overrides = (
+        list(source_overrides)
+        if source_overrides is not None
+        else _normalize_source_overrides(payload.get("source_overrides"))
+    )
     wf = subsystems["workflow"]
     rag = subsystems["rag-harness"]
     ac = subsystems["agent-context"]
@@ -443,11 +545,13 @@ def _normalize_dimensions(
                 if b["tone"] != "ok"
             ]
             micro: Dict[str, Any] = {"kind": "circuit_breakers", "breakers": breakers}
-            audit_cmd = f"bash scripts/loop-ctl.sh doctor{mode_flag} --json"
+            audit_cmd, has_redacted = _format_audit_cmd("doctor", is_no_link, overrides, _DOCTOR_OVERRIDE_FLAGS)
             audit_logs = [
                 f"workflow[{wf['status']}]: triage={caps['triage']} breaker={caps['circuit_breaker']} gate={caps['state_gate']}",
                 f"workflow.dispatch: stage={stage} reason={wf['reason']}",
             ]
+            if has_redacted:
+                audit_logs.append("snapshot.overrides: host absolute paths redacted as <path>")
 
         elif cid == "memory":
             default_status = (
@@ -485,11 +589,13 @@ def _normalize_dimensions(
                 "pending_label": p_val,
                 "sync_mode": pending["source"],
             }
-            audit_cmd = f"bash scripts/loop-ctl.sh status{mode_flag} --json"
+            audit_cmd, has_redacted = _format_audit_cmd("status", is_no_link, overrides, _STATUS_OVERRIDE_FLAGS)
             audit_logs = [
                 f"rag-harness[{rag['status']}]: {pending['line']}",
                 f"agent-context[{ac['status']}]: lifecycle={ac['memory_lifecycle']}",
             ]
+            if has_redacted:
+                audit_logs.append("snapshot.overrides: host absolute paths redacted as <path>")
 
         elif cid == "reflection":
             default_status = kevh["status"]
@@ -521,11 +627,13 @@ def _normalize_dimensions(
                 "l1_enabled": l1_val,
                 "private_dir": priv_val,
             }
-            audit_cmd = f"bash scripts/loop-ctl.sh doctor{mode_flag} --json"
+            audit_cmd, has_redacted = _format_audit_cmd("doctor", is_no_link, overrides, _DOCTOR_OVERRIDE_FLAGS)
             audit_logs = [
                 f"kev-harness[{kevh['status']}]: l1_enabled={l1_val} private_dir={priv_val}",
                 "kev-harness.mode: To-Be/Shadow dormant pulse active",
             ]
+            if has_redacted:
+                audit_logs.append("snapshot.overrides: host absolute paths redacted as <path>")
 
         elif cid == "experience":
             default_status = ac["status"]
@@ -566,11 +674,13 @@ def _normalize_dimensions(
                 "conflicts_text": conf_txt,
                 "pending_text": pending["ticker_count_label"],
             }
-            audit_cmd = f"bash scripts/loop-ctl.sh pending{mode_flag} --json"
+            audit_cmd, has_redacted = _format_audit_cmd("pending", is_no_link, overrides, _PENDING_OVERRIDE_FLAGS)
             audit_logs = [
                 f"agent-context[{ac['status']}]: stale={stale_txt} conflicts={conf_txt} total={total_txt}",
                 f"rag-harness.queue: {pending['line']}",
             ]
+            if has_redacted:
+                audit_logs.append("snapshot.overrides: host absolute paths redacted as <path>")
 
         else:  # learning
             default_status = mcts["status"]
@@ -590,11 +700,13 @@ def _normalize_dimensions(
                 "status": mcts["status"],
                 "engine": "L2 MCTS + sleep distillation",
             }
-            audit_cmd = f"bash scripts/loop-ctl.sh status{mode_flag} --json"
+            audit_cmd, has_redacted = _format_audit_cmd("status", is_no_link, overrides, _STATUS_OVERRIDE_FLAGS)
             audit_logs = [
                 f"mcts-dual-system[{mcts['status']}]: L2 MCTS + sleep distillation",
                 f"mcts-dual-system.detail: reason={mcts['reason']}",
             ]
+            if has_redacted:
+                audit_logs.append("snapshot.overrides: host absolute paths redacted as <path>")
 
         status = _safe_str(raw.get("status"), default_status)
         summary = _safe_str(raw.get("summary"), default_summary)
@@ -630,7 +742,10 @@ def build_hud_view_model(payload: Mapping[str, Any]) -> Dict[str, Any]:
     as_of = _safe_str(payload.get("as_of"), "UNKNOWN")
     pending = _normalize_pending(payload)
     subsystems = _normalize_subsystems(payload)
-    dimensions = _normalize_dimensions(payload, subsystems, pending, as_of, mode)
+    source_overrides = _normalize_source_overrides(payload.get("source_overrides"))
+    dimensions = _normalize_dimensions(
+        payload, subsystems, pending, as_of, mode, source_overrides=source_overrides
+    )
 
     audit_feed: List[Dict[str, str]] = []
     for dim in dimensions:

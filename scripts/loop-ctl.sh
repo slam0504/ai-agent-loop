@@ -337,6 +337,60 @@ def _sanitize_reason(text: str) -> str:
     return (cleaned[:48] if cleaned else "error")
 
 
+def _is_safe_rel_path(raw: str) -> bool:
+    if not raw or raw.startswith("/") or ".." in raw:
+        return False
+    if "/Users/" in raw or "/home/" in raw:
+        return False
+    return bool(re.fullmatch(r"[A-Za-z0-9._/\-]+", raw))
+
+
+def _build_source_overrides(cfg: Mapping[str, Any], no_link: bool) -> List[Dict[str, Any]]:
+    if no_link:
+        return []
+    override_specs = (
+        ("workflow_root", "--workflow-root"),
+        ("rag_root", "--rag-root"),
+        ("ac_root", "--ac-root"),
+        ("kevh_root", "--kevh-root"),
+        ("mcts_root", "--mcts-root"),
+        ("staging_dir", "--staging-dir"),
+        ("rag_db", "--rag-db"),
+        ("ac_python", "--ac-python"),
+        ("ac_memory_dir", "--ac-memory-dir"),
+        ("ac_memory_fixture", "--ac-memory-fixture"),
+        ("roles_conf", "--roles-conf"),
+        ("as_of", "--as-of"),
+    )
+    overrides: List[Dict[str, Any]] = []
+    for cfg_key, cli_flag in override_specs:
+        raw = cfg.get(cfg_key)
+        if not isinstance(raw, str) or not raw:
+            continue
+        if cfg_key == "as_of":
+            overrides.append({
+                "key": cfg_key,
+                "flag": cli_flag,
+                "value": validate_as_of(raw),
+                "redacted": False,
+            })
+        elif _is_safe_rel_path(raw):
+            overrides.append({
+                "key": cfg_key,
+                "flag": cli_flag,
+                "value": raw,
+                "redacted": False,
+            })
+        else:
+            overrides.append({
+                "key": cfg_key,
+                "flag": cli_flag,
+                "value": "<path>",
+                "redacted": True,
+            })
+    return overrides
+
+
 def _collect_known_paths(cfg: Mapping[str, Any]) -> List[str]:
     items: List[str] = []
     for env_key in (
@@ -387,7 +441,8 @@ def _collect_known_paths(cfg: Mapping[str, Any]) -> List[str]:
     for raw in items:
         if len(raw) <= 1:
             continue
-        expanded.add(raw)
+        if not _is_safe_rel_path(raw):
+            expanded.add(raw)
         try:
             expanded.add(os.path.abspath(raw))
             expanded.add(os.path.realpath(raw))
@@ -1691,6 +1746,7 @@ def main() -> int:
     sanitized_subs = sanitize_payload(subsystems, known_paths)
     sanitized_pending = sanitize_payload(pending, known_paths)
     dimensions = sanitize_payload(_build_dimensions(sanitized_subs, sanitized_pending), known_paths)
+    source_overrides = _build_source_overrides(cfg, no_link)
     render_neural_hud_html = _load_hud_renderer()
     rendered_html = render_neural_hud_html(
         {
@@ -1699,6 +1755,7 @@ def main() -> int:
             "subsystems": sanitized_subs,
             "pending": sanitized_pending,
             "dimensions": dimensions,
+            "source_overrides": source_overrides,
         }
     )
     rendered_html = sanitize_text_multiline(rendered_html, known_paths)
