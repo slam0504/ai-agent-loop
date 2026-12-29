@@ -12,8 +12,8 @@
 - [x] 整合 BDD 紅燈規格追溯與 Git Worktree 隔離開發，在合併前執行 L0 確定性閘門檢查（含 `l0-triage.py` 動態分流與 `l0-circuit-breaker.py` 3 次連敗唯讀熔斷建議）
 - [x] 支援開發結案後的雙層回饋閉環：外圈經 `rag_queue.py`（`list|show|approve --confirm|reject|repair-index`）人工核准並原子重建多語料索引，內圈經 `memory_lifecycle.cli` 唯讀偵測過期／衝突並萃取 `W001`–`W008` 草稿候選
 - [x] 內建 Antigravity（AGY）、Claude Code 與 Codex 三種 Agent 適配，支援 3-Agent、2-Agent 與 1-Agent 配置並可透過 `agents.d/` 擴充
-- [x] 整合統一唯讀控制面與離線認知儀表板 [`scripts/loop-ctl.sh`](scripts/loop-ctl.sh)（`status|doctor|pending|dashboard`、`--no-link`、`--json`、`--out .scratch/dash.html`）與 `pre-audit-pending.sh` 非阻擋四態浮出（`N | 0 | unavailable | unknown (<reason>)`）
-- [ ] 線上開放 L1 快直覺正式流量（Wave 2 離線鏈路已於 M11–M14 落地：`--save-shadow-observations` -> `.private/`、`export_kevh.py` 蒸餾橋接與 `bridge_import.py` 零洩漏切分；線上流量仍受 `shadow_only: true`、`assert_l1()`（僅限 `WF-01/03/08/12/15`）、`KevhRedlineGuard` 與 `ECE <= 0.05` 校準門檻鎖定）
+- [x] 整合統一唯讀控制面與離線認知儀表板 [`scripts/loop-ctl.sh`](scripts/loop-ctl.sh)（`status|doctor|pending|dashboard`、`--no-link`、`--json`、`--out .scratch/dash.html`；自動探測 `~/.local/share/rag-harness/staging` 預設暫存目錄並受 `LOOP_CTL_DISABLE_SIBLING_AUTODISCOVER=1` 隔離，且支援 Wave 2 唯讀校準遙測 `calibration_telemetry`：`available | unavailable | public_forced | unknown | standalone`，採固定 `dir_fd` + `O_NOFOLLOW` 與 1 MiB 上限）與 `pre-audit-pending.sh` 非阻擋四態浮出（`N | 0 | unavailable | unknown (<reason>)`）
+- [ ] 線上開放 L1 快直覺正式流量（Wave 2 離線鏈路已於 M11–M14 落地：`--save-shadow-observations` -> `.private/`、`export_kevh.py` 蒸餾橋接與 `bridge_import.py` 零洩漏切分，`mcts-dual-system` 已補齊 `active` 模式執行期強制晉升閘門 `--promotion-report` 與 `ShadowGate.assert_active_promotion()`；線上正式流量仍受 `shadow_only: true`、`assert_l1()`（僅限 `WF-01/03/08/12/15`）、`KevhRedlineGuard` 與 `ECE <= 0.05` 校準門檻鎖定，待真實流量校準與回滾驗證後才開放）
 
 五專案角色分工與人腦認知對照如下（As-Is／To-Be 實況與紅線細節見 [docs/architecture.md](docs/architecture.md)）：
 
@@ -185,7 +185,7 @@ KEV_HARNESS_PRIVATE_DIR="" bash ~/dev/kev-harness/scripts/run_all.sh --public
 > **注意**：`mcts-dual-system` 目前**不提供互動式 `install.sh`**，也不納入上方四套安裝腳本串接清單；需要執行 L2 多步推演或離線蒸餾時，請直接以其 Python CLI 啟動（細節見 [docs/architecture.md](docs/architecture.md)，完整參數請見 `mcts-dual-system` README）：
 
 ```bash
-# 執行 System 2 MCTS 沙盤推演（必填 --goal、--system2-url；可選雙層唯讀記憶 --memory-rag --memory-ac，加 --require-memory 為 fail-closed）
+# 執行 System 2 MCTS 沙盤推演（必填 --goal、--system2-url；可選雙層唯讀記憶 --memory-rag --memory-ac，加 --require-memory 為 fail-closed；當 --config 設為 mode="active" 時 --promotion-report <path> 為必填，fail-closed）
 python -m mcts_engine run --goal "<目標描述>" --system2-url http://127.0.0.1:8000 \
   --memory-rag --memory-ac --memory-timeout 10 --require-memory
 
@@ -212,6 +212,8 @@ python -m mcts_engine calibrate --observations .private/observations.jsonl --lab
 執行 `bash scripts/loop-ctl.sh dashboard --out .scratch/dash.html --json` 會產出零外部 CDN、單檔自包含的 **Cyberpunk Neural Cognitive HUD** 離線儀表板（含五維度互動 SVG 神經拓撲、5 組微視覺化、右側診斷抽屜與 150ms 亂碼解碼、`ALL / AS-IS ACTIVE / SHADOW SIM` 切換器、右下唯讀終端機與底部 Pending RAG Approvals 警戒列；支援 `prefers-reduced-motion` 與嚴格 XSS／本機路徑遮蔽）：
 
 ![ai-agent-loop 離線賽博龐克神經認知儀表板（Cyberpunk Neural Cognitive HUD）](assets/dashboard-hud.png)
+
+其中 `loop-ctl.sh status --json` 會自動探測預設 staging 目錄 `~/.local/share/rag-harness/staging`（可由 `LOOP_CTL_DISABLE_SIBLING_AUTODISCOVER=1` 隔離）並於 Wave 2 子系統附帶唯讀 `calibration_telemetry`；跨倉測試腳本則採可攜式 `resolve_ac_python()` 解析直譯器（優先序 `WAVE1_AC_PYTHON > WORKFLOW_AC_PYTHON > roles.conf > .venv`，無可用直譯器時 fail-closed）。
 
 ```bash
 # 1. 統一唯讀總控：status / doctor / pending / dashboard（支援 --no-link、--json、--out）
