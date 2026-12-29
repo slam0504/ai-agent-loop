@@ -1258,6 +1258,351 @@ PY
   fi
 fi
 
+# ============================================================================
+# SC-10: Wave 2 calibration telemetry & default staging directory autodiscovery
+# ============================================================================
+SC10_KEVH="${WORK_TMP}/sc10_kevh"
+SC10_MCTS="${WORK_TMP}/sc10_mcts"
+SC10_KEVH_EMPTY="${WORK_TMP}/sc10_kevh_empty"
+SC10_MCTS_EMPTY="${WORK_TMP}/sc10_mcts_empty"
+cp -R "$MOCK_KEVH" "$SC10_KEVH"
+cp -R "$MOCK_MCTS" "$SC10_MCTS"
+cp -R "$MOCK_KEVH" "$SC10_KEVH_EMPTY"
+cp -R "$MOCK_MCTS" "$SC10_MCTS_EMPTY"
+chmod +x "${SC10_KEVH}/scripts/run_all.sh" "${SC10_KEVH}/scripts/health_check.sh" \
+  "${SC10_KEVH_EMPTY}/scripts/run_all.sh" "${SC10_KEVH_EMPTY}/scripts/health_check.sh"
+
+# SC-10a: Valid calibration JSON (top-level + nested report)
+mkdir -p "${SC10_KEVH}/.private" "${SC10_MCTS}/.private/reports"
+cat > "${SC10_KEVH}/.private/calibration-report.json" <<'JSON'
+{
+  "schema_version": 1,
+  "sample_count": 42,
+  "ece": 0.021,
+  "ece_max": 0.05,
+  "abstain_rate": 0.12,
+  "system1_calls_after_rollback": 0,
+  "human_approved": true,
+  "can_promote": true,
+  "recommendation": "promote"
+}
+JSON
+cat > "${SC10_MCTS}/.private/reports/calibration_report.json" <<'JSON'
+{
+  "command": "calibrate",
+  "report": {
+    "schema_version": 1,
+    "sample_count": 18,
+    "ece": 0.044,
+    "ece_max": 0.05,
+    "human_approved": false,
+    "can_promote": false,
+    "recommendation": "hold"
+  }
+}
+JSON
+
+MOCK_PENDING_MODE="zero" run_capture \
+  "${WORK_TMP}/sc10_avail.out" "${WORK_TMP}/sc10_avail.err" \
+  env -u KEV_HARNESS_PRIVATE_DIR \
+  /bin/bash "$LOOP_CTL" status --json \
+  --workflow-root "$MOCK_WF" \
+  --rag-root "$MOCK_RAG" \
+  --ac-root "$MOCK_AC" \
+  --ac-python "$SYS_PY" \
+  --ac-memory-fixture "$MOCK_MEM_JSON" \
+  --kevh-root "$SC10_KEVH" \
+  --mcts-root "$SC10_MCTS" \
+  --as-of 2026-12-27
+assert_exit_code "SC-10a: status --json with valid calibration telemetry" 0 "$LAST_RC"
+assert_no_host_path_leak "SC-10a: valid calibration telemetry" "${WORK_TMP}/sc10_avail.out"
+
+# SC-10b: Forced public mode (KEV_HARNESS_PRIVATE_DIR="") must ignore .private/
+KEV_HARNESS_PRIVATE_DIR="" MOCK_PENDING_MODE="zero" run_capture \
+  "${WORK_TMP}/sc10_pub.out" "${WORK_TMP}/sc10_pub.err" \
+  /bin/bash "$LOOP_CTL" status --json \
+  --workflow-root "$MOCK_WF" \
+  --rag-root "$MOCK_RAG" \
+  --ac-root "$MOCK_AC" \
+  --ac-python "$SYS_PY" \
+  --ac-memory-fixture "$MOCK_MEM_JSON" \
+  --kevh-root "$SC10_KEVH" \
+  --mcts-root "$SC10_MCTS" \
+  --as-of 2026-12-27
+assert_exit_code "SC-10b: status --json forced public mode" 0 "$LAST_RC"
+assert_no_host_path_leak "SC-10b: forced public mode" "${WORK_TMP}/sc10_pub.out"
+
+# SC-10c: Corrupted JSON and symlinked calibration JSON -> unknown + null (never false 0)
+SC10_KEVH_BAD="${WORK_TMP}/sc10_kevh_bad"
+SC10_MCTS_SYM="${WORK_TMP}/sc10_mcts_sym"
+cp -R "$MOCK_KEVH" "$SC10_KEVH_BAD"
+cp -R "$MOCK_MCTS" "$SC10_MCTS_SYM"
+chmod +x "${SC10_KEVH_BAD}/scripts/run_all.sh" "${SC10_KEVH_BAD}/scripts/health_check.sh"
+mkdir -p "${SC10_KEVH_BAD}/.private" "${SC10_MCTS_SYM}/.private"
+printf '{broken-json\n' > "${SC10_KEVH_BAD}/.private/calibration-report.json"
+ln -s "${SC10_KEVH}/.private/calibration-report.json" "${SC10_MCTS_SYM}/.private/calibration-report.json"
+
+MOCK_PENDING_MODE="zero" run_capture \
+  "${WORK_TMP}/sc10_bad.out" "${WORK_TMP}/sc10_bad.err" \
+  env -u KEV_HARNESS_PRIVATE_DIR \
+  /bin/bash "$LOOP_CTL" status --json \
+  --workflow-root "$MOCK_WF" \
+  --rag-root "$MOCK_RAG" \
+  --ac-root "$MOCK_AC" \
+  --ac-python "$SYS_PY" \
+  --ac-memory-fixture "$MOCK_MEM_JSON" \
+  --kevh-root "$SC10_KEVH_BAD" \
+  --mcts-root "$SC10_MCTS_SYM" \
+  --as-of 2026-12-27
+assert_exit_code "SC-10c: status --json corrupted & symlinked calibration JSON" 0 "$LAST_RC"
+assert_no_host_path_leak "SC-10c: corrupted & symlinked calibration JSON" "${WORK_TMP}/sc10_bad.out"
+
+# SC-10d: --no-link -> standalone
+run_capture "${WORK_TMP}/sc10_nolink.out" "${WORK_TMP}/sc10_nolink.err" \
+  /bin/bash "$LOOP_CTL" status --no-link --json
+assert_exit_code "SC-10d: status --no-link --json" 0 "$LAST_RC"
+
+# SC-10e: Missing .private -> unavailable
+MOCK_PENDING_MODE="zero" run_capture \
+  "${WORK_TMP}/sc10_unavail.out" "${WORK_TMP}/sc10_unavail.err" \
+  env -u KEV_HARNESS_PRIVATE_DIR \
+  /bin/bash "$LOOP_CTL" status --json \
+  --workflow-root "$MOCK_WF" \
+  --rag-root "$MOCK_RAG" \
+  --ac-root "$MOCK_AC" \
+  --ac-python "$SYS_PY" \
+  --ac-memory-fixture "$MOCK_MEM_JSON" \
+  --kevh-root "$SC10_KEVH_EMPTY" \
+  --mcts-root "$SC10_MCTS_EMPTY" \
+  --as-of 2026-12-27
+assert_exit_code "SC-10e: status --json missing .private" 0 "$LAST_RC"
+
+# SC-10f: Custom KEV_HARNESS_PRIVATE_DIR -> available
+SC10_CUSTOM_PRIV="${WORK_TMP}/sc10_custom_priv"
+mkdir -p "$SC10_CUSTOM_PRIV"
+cat > "${SC10_CUSTOM_PRIV}/calibration_report.json" <<'JSON'
+{"ece": 0.015, "ece_max": 0.05, "sample_count": 10, "human_approved": true, "can_promote": true, "recommendation": "promote"}
+JSON
+KEV_HARNESS_PRIVATE_DIR="$SC10_CUSTOM_PRIV" MOCK_PENDING_MODE="zero" run_capture \
+  "${WORK_TMP}/sc10_custom.out" "${WORK_TMP}/sc10_custom.err" \
+  /bin/bash "$LOOP_CTL" status --json \
+  --workflow-root "$MOCK_WF" \
+  --rag-root "$MOCK_RAG" \
+  --ac-root "$MOCK_AC" \
+  --ac-python "$SYS_PY" \
+  --ac-memory-fixture "$MOCK_MEM_JSON" \
+  --kevh-root "$SC10_KEVH_EMPTY" \
+  --mcts-root "$SC10_MCTS_EMPTY" \
+  --as-of 2026-12-27
+assert_exit_code "SC-10f: status --json with configured KEV_HARNESS_PRIVATE_DIR" 0 "$LAST_RC"
+assert_no_host_path_leak "SC-10f: configured KEV_HARNESS_PRIVATE_DIR" "${WORK_TMP}/sc10_custom.out"
+
+python3 -B - \
+  "${WORK_TMP}/sc10_avail.out" \
+  "${WORK_TMP}/sc10_pub.out" \
+  "${WORK_TMP}/sc10_bad.out" \
+  "${WORK_TMP}/sc10_nolink.out" \
+  "${WORK_TMP}/sc10_unavail.out" \
+  "${WORK_TMP}/sc10_custom.out" <<'PY'
+import json, sys
+
+def load(path):
+    return json.load(open(path, encoding="utf-8"))["subsystems"]
+
+null_keys = (
+    "ece",
+    "ece_max",
+    "abstain_rate",
+    "system1_calls_after_rollback",
+    "sample_count",
+    "human_approved",
+    "can_promote",
+    "recommendation",
+)
+
+avail = load(sys.argv[1])
+kt = avail["kev-harness"]["calibration_telemetry"]
+assert kt["state"] == "available", kt
+assert kt["ece"] == 0.021, kt
+assert kt["ece_max"] == 0.05, kt
+assert kt["abstain_rate"] == 0.12, kt
+assert kt["system1_calls_after_rollback"] == 0, kt
+assert kt["sample_count"] == 42, kt
+assert kt["human_approved"] is True, kt
+assert kt["can_promote"] is True, kt
+assert kt["recommendation"] == "promote", kt
+
+mt = avail["mcts-dual-system"]["calibration_telemetry"]
+assert mt["state"] == "available", mt
+assert mt["ece"] == 0.044, mt
+assert mt["ece_max"] == 0.05, mt
+assert mt["sample_count"] == 18, mt
+assert mt["human_approved"] is False, mt
+assert mt["can_promote"] is False, mt
+assert mt["recommendation"] == "hold", mt
+assert mt["abstain_rate"] is None, mt
+assert mt["system1_calls_after_rollback"] is None, mt
+
+pub = load(sys.argv[2])
+for key in ("kev-harness", "mcts-dual-system"):
+    ct = pub[key]["calibration_telemetry"]
+    assert ct["state"] == "public_forced", (key, ct)
+    for nk in null_keys:
+        assert ct[nk] is None, (key, nk, ct)
+
+bad = load(sys.argv[3])
+for key in ("kev-harness", "mcts-dual-system"):
+    ct = bad[key]["calibration_telemetry"]
+    assert ct["state"] == "unknown", (key, ct)
+    assert ct["ece"] is None, (key, ct)
+    for nk in null_keys:
+        assert ct[nk] is None, (key, nk, ct)
+
+nolink = load(sys.argv[4])
+for key in ("kev-harness", "mcts-dual-system"):
+    ct = nolink[key]["calibration_telemetry"]
+    assert ct["state"] == "standalone", (key, ct)
+    for nk in null_keys:
+        assert ct[nk] is None, (key, nk, ct)
+
+unavail = load(sys.argv[5])
+for key in ("kev-harness", "mcts-dual-system"):
+    ct = unavail[key]["calibration_telemetry"]
+    assert ct["state"] == "unavailable", (key, ct)
+    for nk in null_keys:
+        assert ct[nk] is None, (key, nk, ct)
+
+custom = load(sys.argv[6])
+for key in ("kev-harness", "mcts-dual-system"):
+    ct = custom[key]["calibration_telemetry"]
+    assert ct["state"] == "available", (key, ct)
+    assert ct["ece"] == 0.015, (key, ct)
+    assert ct["can_promote"] is True, (key, ct)
+    assert ct["recommendation"] == "promote", (key, ct)
+PY
+pass_case "SC-10: calibration_telemetry contracts (available/public_forced/unknown/standalone/unavailable/configured) verified"
+
+# SC-10g: Default staging dir autodiscovery (~/.local/share/rag-harness/staging)
+SC10_WF_STAGING="${WORK_TMP}/sc10_wf_staging"
+SC10_HOME="${WORK_TMP}/sc10_home"
+SC10_EXP_STAGING="${SC10_HOME}/.local/share/rag-harness/staging"
+mkdir -p "${SC10_WF_STAGING}/teamwork-workflow/skill/scripts" "${SC10_WF_STAGING}/lib" "$SC10_EXP_STAGING"
+cp "${MOCK_WF}/teamwork-workflow/skill/scripts/l0-triage.py" "${SC10_WF_STAGING}/teamwork-workflow/skill/scripts/"
+cp "${MOCK_WF}/teamwork-workflow/skill/scripts/l0-circuit-breaker.py" "${SC10_WF_STAGING}/teamwork-workflow/skill/scripts/"
+cp "${MOCK_WF}/teamwork-workflow/skill/scripts/l0-state-gate.py" "${SC10_WF_STAGING}/teamwork-workflow/skill/scripts/"
+cp "${MOCK_WF}/lib/wf-dispatch.sh" "${SC10_WF_STAGING}/lib/"
+cat > "${SC10_WF_STAGING}/teamwork-workflow/skill/scripts/pre-audit-pending.sh" <<'SH'
+#!/usr/bin/env bash
+set -euo pipefail
+ARG_STAGING=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --staging-dir) ARG_STAGING="${2:-}"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+if [ -n "${EXPECTED_STAGING_DIR:-}" ] && [ "$ARG_STAGING" = "$EXPECTED_STAGING_DIR" ]; then
+  printf '{"gate":"pending-surface","ok":true,"state":"zero","pending_count":0,"reason":null,"line":"Pending RAG Approvals: 0"}\n'
+else
+  printf '{"gate":"pending-surface","ok":true,"state":"unavailable","pending_count":null,"reason":"staging_dir_unavailable","line":"Pending RAG Approvals: unavailable"}\n'
+fi
+SH
+chmod +x "${SC10_WF_STAGING}/teamwork-workflow/skill/scripts/pre-audit-pending.sh"
+
+run_capture "${WORK_TMP}/sc10_stg_auto.out" "${WORK_TMP}/sc10_stg_auto.err" \
+  env -u WORKFLOW_RAG_STAGING_DIR -u LOOP_CTL_DISABLE_SIBLING_AUTODISCOVER \
+  HOME="$SC10_HOME" EXPECTED_STAGING_DIR="$SC10_EXP_STAGING" \
+  /bin/bash "$LOOP_CTL" pending --json --workflow-root "$SC10_WF_STAGING" --rag-root "$MOCK_RAG"
+assert_exit_code "SC-10g1: default staging dir autodiscovery" 0 "$LAST_RC"
+assert_no_host_path_leak "SC-10g1: default staging dir autodiscovery" "${WORK_TMP}/sc10_stg_auto.out"
+
+run_capture "${WORK_TMP}/sc10_stg_disabled.out" "${WORK_TMP}/sc10_stg_disabled.err" \
+  env -u WORKFLOW_RAG_STAGING_DIR \
+  HOME="$SC10_HOME" LOOP_CTL_DISABLE_SIBLING_AUTODISCOVER=1 EXPECTED_STAGING_DIR="$SC10_EXP_STAGING" \
+  /bin/bash "$LOOP_CTL" pending --json --workflow-root "$SC10_WF_STAGING" --rag-root "$MOCK_RAG"
+assert_exit_code "SC-10g2: autodiscovery disabled under LOOP_CTL_DISABLE_SIBLING_AUTODISCOVER=1" 0 "$LAST_RC"
+
+SC10_SYMLINK_TARGET="${WORK_TMP}/sc10_sym_target"
+mkdir -p "$SC10_SYMLINK_TARGET"
+rmdir "$SC10_EXP_STAGING"
+ln -s "$SC10_SYMLINK_TARGET" "$SC10_EXP_STAGING"
+run_capture "${WORK_TMP}/sc10_stg_sym.out" "${WORK_TMP}/sc10_stg_sym.err" \
+  env -u WORKFLOW_RAG_STAGING_DIR -u LOOP_CTL_DISABLE_SIBLING_AUTODISCOVER \
+  HOME="$SC10_HOME" EXPECTED_STAGING_DIR="$SC10_EXP_STAGING" \
+  /bin/bash "$LOOP_CTL" pending --json --workflow-root "$SC10_WF_STAGING" --rag-root "$MOCK_RAG"
+assert_exit_code "SC-10g3: symlinked default staging dir ignored" 0 "$LAST_RC"
+
+python3 -B - \
+  "${WORK_TMP}/sc10_stg_auto.out" \
+  "${WORK_TMP}/sc10_stg_disabled.out" \
+  "${WORK_TMP}/sc10_stg_sym.out" <<'PY'
+import json, sys
+auto_p = json.load(open(sys.argv[1], encoding="utf-8"))["pending_approvals"]
+dis_p = json.load(open(sys.argv[2], encoding="utf-8"))["pending_approvals"]
+sym_p = json.load(open(sys.argv[3], encoding="utf-8"))["pending_approvals"]
+assert auto_p["state"] == "zero" and auto_p["count"] == 0, auto_p
+assert dis_p["state"] == "unavailable" and dis_p["count"] is None, dis_p
+assert sym_p["state"] == "unavailable" and sym_p["count"] is None, sym_p
+PY
+pass_case "SC-10g: default staging dir autodiscovery, disable-flag isolation, and symlink rejection verified"
+
+# SC-10h: Overflow integer (10**400) & intermediate directory symlink (.private/reports -> outside)
+SC10_KEVH_OVF="${WORK_TMP}/sc10_kevh_ovf"
+SC10_MCTS_DIRSYM="${WORK_TMP}/sc10_mcts_dirsym"
+SC10_OUTSIDE_REPORTS="${WORK_TMP}/sc10_outside_reports"
+cp -R "$MOCK_KEVH" "$SC10_KEVH_OVF"
+cp -R "$MOCK_MCTS" "$SC10_MCTS_DIRSYM"
+chmod +x "${SC10_KEVH_OVF}/scripts/run_all.sh" "${SC10_KEVH_OVF}/scripts/health_check.sh"
+mkdir -p "${SC10_KEVH_OVF}/.private" "${SC10_MCTS_DIRSYM}/.private" "$SC10_OUTSIDE_REPORTS"
+
+python3 -B - "${SC10_KEVH_OVF}/.private/calibration-report.json" <<'PY'
+import json, sys
+with open(sys.argv[1], "w", encoding="utf-8") as fh:
+    json.dump({"ece": 10**400, "ece_max": 0.05, "sample_count": 10, "can_promote": False}, fh)
+PY
+cat > "${SC10_OUTSIDE_REPORTS}/calibration-report.json" <<'JSON'
+{"ece": 0.01, "ece_max": 0.05, "sample_count": 99, "human_approved": true, "can_promote": true, "recommendation": "promote"}
+JSON
+ln -s "$SC10_OUTSIDE_REPORTS" "${SC10_MCTS_DIRSYM}/.private/reports"
+
+MOCK_PENDING_MODE="zero" run_capture \
+  "${WORK_TMP}/sc10_ovf_dirsym.out" "${WORK_TMP}/sc10_ovf_dirsym.err" \
+  env -u KEV_HARNESS_PRIVATE_DIR \
+  /bin/bash "$LOOP_CTL" status --json \
+  --workflow-root "$MOCK_WF" \
+  --rag-root "$MOCK_RAG" \
+  --ac-root "$MOCK_AC" \
+  --ac-python "$SYS_PY" \
+  --ac-memory-fixture "$MOCK_MEM_JSON" \
+  --kevh-root "$SC10_KEVH_OVF" \
+  --mcts-root "$SC10_MCTS_DIRSYM" \
+  --as-of 2026-12-27
+assert_exit_code "SC-10h: status --json overflow (10**400) & intermediate dir symlink" 0 "$LAST_RC"
+assert_no_host_path_leak "SC-10h: overflow & intermediate dir symlink" "${WORK_TMP}/sc10_ovf_dirsym.out"
+
+python3 -B - "${WORK_TMP}/sc10_ovf_dirsym.out" "${WORK_TMP}/sc10_ovf_dirsym.err" <<'PY'
+import json, sys
+err_txt = open(sys.argv[2], encoding="utf-8").read()
+assert err_txt == "", f"expected empty stderr, got: {err_txt!r}"
+subs = json.load(open(sys.argv[1], encoding="utf-8"))["subsystems"]
+null_keys = (
+    "ece",
+    "ece_max",
+    "abstain_rate",
+    "system1_calls_after_rollback",
+    "sample_count",
+    "human_approved",
+    "can_promote",
+    "recommendation",
+)
+for key in ("kev-harness", "mcts-dual-system"):
+    ct = subs[key]["calibration_telemetry"]
+    assert ct["state"] == "unknown", (key, ct)
+    for nk in null_keys:
+        assert ct[nk] is None, (key, nk, ct)
+PY
+pass_case "SC-10h: overflow (10**400) and intermediate directory symlink safe degradation verified"
+
 printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 if [ "$FAIL_COUNT" -ne 0 ]; then
   exit 1
