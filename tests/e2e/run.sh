@@ -43,7 +43,72 @@ AC_ROOT="${RESOLVED_PLAYGROUND_ROOT}/project/agent-context-mcp-server"
 KEVH_ROOT="${RESOLVED_PLAYGROUND_ROOT}/kev-harness"
 MCTS_ROOT="${RESOLVED_PLAYGROUND_ROOT}/mcts-dual-system"
 
-AC_PYTHON="${WAVE1_AC_PYTHON:-/Users/eason/.cache/agent-context-py314-venv/bin/python}"
+resolve_ac_python() {
+  if [ -n "${WAVE1_AC_PYTHON:-}" ]; then
+    printf '%s\n' "$WAVE1_AC_PYTHON"
+    return 0
+  fi
+  if [ -n "${WORKFLOW_AC_PYTHON:-}" ] && [ -x "$WORKFLOW_AC_PYTHON" ]; then
+    printf '%s\n' "$WORKFLOW_AC_PYTHON"
+    return 0
+  fi
+  local roles_conf="${WORKFLOW_CONFIG:-}"
+  if [ -z "$roles_conf" ] && [ -n "${HOME:-}" ]; then
+    roles_conf="${HOME}/.config/workflow/roles.conf"
+  fi
+  if [ -n "$roles_conf" ] && [ -f "$roles_conf" ] && [ -r "$roles_conf" ]; then
+    local cfg_val="" raw_line key val
+    while IFS= read -r raw_line || [ -n "$raw_line" ]; do
+      raw_line="${raw_line#"${raw_line%%[![:space:]]*}"}"
+      case "$raw_line" in
+        ""|\#*) continue ;;
+        *=*)
+          key="${raw_line%%=*}"
+          key="${key%"${key##*[![:space:]]}"}"
+          if [ "$key" = "ac_python" ]; then
+            val="${raw_line#*=}"
+            val="${val#"${val%%[![:space:]]*}"}"
+            val="${val%"${val##*[![:space:]]}"}"
+            case "$val" in
+              \"*\") val="${val#\"}"; val="${val%\"}" ;;
+              \'*\') val="${val#\'}"; val="${val%\'}" ;;
+            esac
+            val="${val#"${val%%[![:space:]]*}"}"
+            val="${val%"${val##*[![:space:]]}"}"
+            if [ -n "$val" ]; then
+              cfg_val="$val"
+            fi
+          fi
+          ;;
+      esac
+    done < "$roles_conf"
+    case "$cfg_val" in
+      "~/"*) [ -n "${HOME:-}" ] && cfg_val="${HOME}/${cfg_val#\~/}" ;;
+    esac
+    if [ -n "$cfg_val" ] && [ -x "$cfg_val" ]; then
+      printf '%s\n' "$cfg_val"
+      return 0
+    fi
+  fi
+  if [ -x "${AC_ROOT}/.venv/bin/python" ]; then
+    printf '%s\n' "${AC_ROOT}/.venv/bin/python"
+    return 0
+  fi
+  if [ -n "${HOME:-}" ]; then
+    local cand
+    for cand in \
+      "${HOME}/.cache/agent-context-py314-venv/bin/python" \
+      "${HOME}/.local/share/agent-context/.venv/bin/python"; do
+      if [ -x "$cand" ]; then
+        printf '%s\n' "$cand"
+        return 0
+      fi
+    done
+  fi
+  printf '%s\n' "${AC_ROOT}/.venv/bin/python"
+}
+
+AC_PYTHON="$(resolve_ac_python)"
 KEVH_PYTHON="${KEVH_PYTHON:-${KEVH_ROOT}/.venv/bin/python}"
 
 # Fail-closed check for all required sibling repositories and runtimes
