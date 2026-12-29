@@ -199,11 +199,28 @@ assert subs["rag-harness"]["status"] == "available"
 assert subs["agent-context"]["stage"] == "As-Is"
 assert subs["agent-context"]["status"] == "available"
 assert subs["agent-context"]["stale_count"] == 1
-assert subs["agent-context"]["conflict_count"] == 1
+# Compatibility evolution (M9 / Contract C3): SC-03a passes no --rag-db and mock_ac
+# does not report rag_available=True; previously conflict_count returned 1 unconditionally.
+# M9 requires conflict_count=None with conflict_reason/reason="rag_db_unavailable" when
+# RAG DB is unprovided/unreadable or rag_available != True.
+assert subs["agent-context"]["rag_available"] is False
+assert subs["agent-context"]["conflict_count"] is None
+assert subs["agent-context"]["conflict_reason"] == "rag_db_unavailable"
+assert subs["agent-context"]["reason"] == "rag_db_unavailable"
 assert subs["agent-context"]["draft_candidate_count"] == 1
 assert subs["agent-context"]["total_entries"] == 3
 assert subs["kev-harness"]["stage"] == "To-Be/Shadow"
 assert subs["kev-harness"]["status"] == "shadow"
+assert subs["kev-harness"]["l1_enabled"] is False
+assert subs["kev-harness"]["entrypoints_available"] is True
+assert subs["kev-harness"]["active_traffic_allowed"] is False
+assert subs["kev-harness"]["node_effective_modes"] == {
+    "WF-01": "l2_only",
+    "WF-03": "l2_only",
+    "WF-08": "l2_only",
+    "WF-12": "l2_only",
+    "WF-15": "l2_only",
+}
 assert subs["mcts-dual-system"]["stage"] == "To-Be/Shadow"
 assert subs["mcts-dual-system"]["status"] == "shadow"
 assert st["pending_approvals"]["state"] == "count"
@@ -212,7 +229,16 @@ assert st["pending_approvals"]["reason"] is None
 PY
 pass_case "SC-03a: status JSON all available verified"
 
+# Compatibility evolution (M9 / Contract C3):
+# Previously SC-03b asserted summary.healthy == 5 based solely on entrypoint presence.
+# M9 splits entrypoints_ready (script entrypoints) from data_sources_configured
+# (rag-harness staging dir + agent-context memory source) and redefines healthy as
+# "entrypoint ready AND no unconfigured observation data source gap".
+SC03_EMPTY_HOME="${WORK_TMP}/sc03_empty_home"
+mkdir -p "$SC03_EMPTY_HOME"
 run_capture "${WORK_TMP}/sc03_doctor.out" "${WORK_TMP}/sc03_doctor.err" \
+  env -u WORKFLOW_RAG_STAGING_DIR -u LOOP_CTL_AC_MEMORY_DIR -u LOOP_CTL_AC_MEMORY_FIXTURE \
+  HOME="$SC03_EMPTY_HOME" LOOP_CTL_DISABLE_SIBLING_AUTODISCOVER=1 \
   /bin/bash "$LOOP_CTL" doctor --json \
   --workflow-root "$MOCK_WF" \
   --rag-root "$MOCK_RAG" \
@@ -220,17 +246,54 @@ run_capture "${WORK_TMP}/sc03_doctor.out" "${WORK_TMP}/sc03_doctor.err" \
   --ac-python "$SYS_PY" \
   --kevh-root "$MOCK_KEVH" \
   --mcts-root "$MOCK_MCTS"
-assert_exit_code "SC-03b: doctor all available" 0 "$LAST_RC"
-assert_no_host_path_leak "SC-03b: doctor all available" "${WORK_TMP}/sc03_doctor.out"
+assert_exit_code "SC-03b: doctor entrypoints ready, data sources unconfigured" 0 "$LAST_RC"
+assert_no_host_path_leak "SC-03b: doctor unconfigured sources" "${WORK_TMP}/sc03_doctor.out"
 
 python3 -B - "${WORK_TMP}/sc03_doctor.out" <<'PY'
 import json, sys
 doc = json.load(open(sys.argv[1]))
 assert doc["schema"] == "loop-doctor/1"
-assert doc["summary"]["healthy"] == 5
-assert doc["summary"]["unavailable"] == 0
+s = doc["summary"]
+assert s["entrypoints_ready"] == 5, s
+assert s["data_sources_configured"] == 0, s
+assert s["healthy"] == 3 and s["healthy"] < 5, s
+assert s["unavailable"] == 0, s
+assert s["unconfigured_sources"] == [
+    "agent-context:memory_source_unconfigured",
+    "rag-harness:staging_dir_unavailable",
+], s
 PY
-pass_case "SC-03b: doctor summary healthy==5 verified"
+pass_case "SC-03b: doctor summary splits entrypoints_ready=5 vs healthy=3 when data sources unconfigured"
+
+SC03_STAGING="${WORK_TMP}/sc03_staging"
+mkdir -p "$SC03_STAGING"
+run_capture "${WORK_TMP}/sc03c_doctor.out" "${WORK_TMP}/sc03c_doctor.err" \
+  env -u WORKFLOW_RAG_STAGING_DIR -u LOOP_CTL_AC_MEMORY_DIR -u LOOP_CTL_AC_MEMORY_FIXTURE \
+  HOME="$SC03_EMPTY_HOME" LOOP_CTL_DISABLE_SIBLING_AUTODISCOVER=1 \
+  /bin/bash "$LOOP_CTL" doctor --json \
+  --workflow-root "$MOCK_WF" \
+  --rag-root "$MOCK_RAG" \
+  --staging-dir "$SC03_STAGING" \
+  --ac-root "$MOCK_AC" \
+  --ac-python "$SYS_PY" \
+  --ac-memory-fixture "$MOCK_MEM_JSON" \
+  --kevh-root "$MOCK_KEVH" \
+  --mcts-root "$MOCK_MCTS"
+assert_exit_code "SC-03c: doctor all entrypoints & data sources configured" 0 "$LAST_RC"
+assert_no_host_path_leak "SC-03c: doctor all configured" "${WORK_TMP}/sc03c_doctor.out"
+
+python3 -B - "${WORK_TMP}/sc03c_doctor.out" <<'PY'
+import json, sys
+doc = json.load(open(sys.argv[1]))
+assert doc["schema"] == "loop-doctor/1"
+s = doc["summary"]
+assert s["entrypoints_ready"] == 5, s
+assert s["data_sources_configured"] == 2, s
+assert s["healthy"] == 5, s
+assert s["unavailable"] == 0, s
+assert s["unconfigured_sources"] == [], s
+PY
+pass_case "SC-03c: doctor summary healthy==5 and unconfigured_sources==[] when all sources configured"
 
 # ============================================================================
 # SC-04: pending 4-state contract (count / zero / unavailable / unknown)
@@ -1176,7 +1239,9 @@ fi
 # SC-09: Real agent_context.memory_lifecycle.cli integration with realistic fixture
 # ============================================================================
 REAL_AC_ROOT=""
-if [ -n "$REAL_BASE" ] && [ -d "${REAL_BASE}/project/agent-context-mcp-server/src/agent_context/memory_lifecycle" ]; then
+if [ -n "${LOOP_CTL_TEST_AC_ROOT:-}" ] && [ -d "${LOOP_CTL_TEST_AC_ROOT}/src/agent_context/memory_lifecycle" ]; then
+  REAL_AC_ROOT="${LOOP_CTL_TEST_AC_ROOT}"
+elif [ -n "$REAL_BASE" ] && [ -d "${REAL_BASE}/project/agent-context-mcp-server/src/agent_context/memory_lifecycle" ]; then
   REAL_AC_ROOT="${REAL_BASE}/project/agent-context-mcp-server"
 else
   for cand in "${CAND_BASES[@]}"; do
@@ -1250,7 +1315,9 @@ ac = st["subsystems"]["agent-context"]
 assert ac["status"] == "available", ac
 assert ac["memory_lifecycle"] == "available", ac
 assert ac["stale_count"] == 1, ac
+assert ac["rag_available"] is True, ac
 assert ac["conflict_count"] == 2, ac
+assert ac["conflict_reason"] is None, ac
 assert ac["draft_candidate_count"] == 1, ac
 assert ac["total_entries"] == 4, ac
 PY
@@ -1602,6 +1669,262 @@ for key in ("kev-harness", "mcts-dual-system"):
         assert ct[nk] is None, (key, nk, ct)
 PY
 pass_case "SC-10h: overflow (10**400) and intermediate directory symlink safe degradation verified"
+
+# ============================================================================
+# SC-11: M9 Contract C3 — conflict_count nullability, kev-harness mode split,
+#        and doctor partial data-source summary
+# ============================================================================
+SC11_AC="${WORK_TMP}/sc11_ac"
+mkdir -p "${SC11_AC}/src/agent_context/memory_lifecycle"
+: > "${SC11_AC}/src/agent_context/__init__.py"
+: > "${SC11_AC}/src/agent_context/cli.py"
+: > "${SC11_AC}/src/agent_context/memory_lifecycle/__init__.py"
+cat > "${SC11_AC}/src/agent_context/memory_lifecycle/cli.py" <<'PY'
+import json, os, sys
+if "--help" in sys.argv or "-h" in sys.argv:
+    print("usage: sc11 mock memory_lifecycle.cli")
+    raise SystemExit(0)
+mode = os.environ.get("SC11_AC_MODE", "rag_false_empty")
+if mode == "rag_false_empty":
+    print(json.dumps({
+        "ok": True,
+        "mode": "dry-run-readonly",
+        "rag_available": False,
+        "total_entries": 2,
+        "stale_candidates": [],
+        "conflicts": [],
+        "draft_candidates": [],
+    }))
+elif mode == "rag_true_zero":
+    print(json.dumps({
+        "ok": True,
+        "mode": "dry-run-readonly",
+        "rag_available": True,
+        "total_entries": 2,
+        "stale_candidates": [],
+        "conflicts": [],
+        "draft_candidates": [],
+    }))
+elif mode == "rag_true_one":
+    print(json.dumps({
+        "ok": True,
+        "mode": "dry-run-readonly",
+        "rag_available": True,
+        "total_entries": 2,
+        "stale_candidates": [],
+        "conflicts": [{"entry_id": "m1"}],
+        "draft_candidates": [],
+    }))
+raise SystemExit(0)
+PY
+SC11_RAG_DB="${WORK_TMP}/sc11_dummy_rag.sqlite"
+printf 'stub' > "$SC11_RAG_DB"
+
+# SC-11a: rag_available=False with empty conflicts -> conflict_count must be null (never 0)
+SC11_AC_MODE="rag_false_empty" MOCK_PENDING_MODE="zero" run_capture \
+  "${WORK_TMP}/sc11_rag_false.out" "${WORK_TMP}/sc11_rag_false.err" \
+  /bin/bash "$LOOP_CTL" status --json \
+  --workflow-root "$MOCK_WF" --rag-root "$MOCK_RAG" \
+  --ac-root "$SC11_AC" --ac-python "$SYS_PY" \
+  --ac-memory-fixture "$MOCK_MEM_JSON" --rag-db "$SC11_RAG_DB" \
+  --kevh-root "$MOCK_KEVH" --mcts-root "$MOCK_MCTS" --as-of 2026-12-27
+assert_exit_code "SC-11a: status rag_available=false" 0 "$LAST_RC"
+assert_no_host_path_leak "SC-11a: status rag_available=false" "${WORK_TMP}/sc11_rag_false.out"
+
+# SC-11b: rag_available=True with readable rag_db -> integer conflict_count (0 and 1) & null conflict_reason
+SC11_AC_MODE="rag_true_zero" MOCK_PENDING_MODE="zero" run_capture \
+  "${WORK_TMP}/sc11_rag_true_0.out" "${WORK_TMP}/sc11_rag_true_0.err" \
+  /bin/bash "$LOOP_CTL" status --json \
+  --workflow-root "$MOCK_WF" --rag-root "$MOCK_RAG" \
+  --ac-root "$SC11_AC" --ac-python "$SYS_PY" \
+  --ac-memory-fixture "$MOCK_MEM_JSON" --rag-db "$SC11_RAG_DB" \
+  --kevh-root "$MOCK_KEVH" --mcts-root "$MOCK_MCTS" --as-of 2026-12-27
+assert_exit_code "SC-11b1: status rag_available=true (0 conflicts)" 0 "$LAST_RC"
+
+SC11_AC_MODE="rag_true_one" MOCK_PENDING_MODE="zero" run_capture \
+  "${WORK_TMP}/sc11_rag_true_1.out" "${WORK_TMP}/sc11_rag_true_1.err" \
+  /bin/bash "$LOOP_CTL" status --json \
+  --workflow-root "$MOCK_WF" --rag-root "$MOCK_RAG" \
+  --ac-root "$SC11_AC" --ac-python "$SYS_PY" \
+  --ac-memory-fixture "$MOCK_MEM_JSON" --rag-db "$SC11_RAG_DB" \
+  --kevh-root "$MOCK_KEVH" --mcts-root "$MOCK_MCTS" --as-of 2026-12-27
+assert_exit_code "SC-11b2: status rag_available=true (1 conflict)" 0 "$LAST_RC"
+
+# SC-11c: missing/unreadable rag_db even if mock says rag_available=true -> null + rag_db_unavailable
+SC11_AC_MODE="rag_true_one" MOCK_PENDING_MODE="zero" run_capture \
+  "${WORK_TMP}/sc11_rag_missing.out" "${WORK_TMP}/sc11_rag_missing.err" \
+  /bin/bash "$LOOP_CTL" status --json \
+  --workflow-root "$MOCK_WF" --rag-root "$MOCK_RAG" \
+  --ac-root "$SC11_AC" --ac-python "$SYS_PY" \
+  --ac-memory-fixture "$MOCK_MEM_JSON" --rag-db "${WORK_TMP}/nonexistent_rag.sqlite" \
+  --kevh-root "$MOCK_KEVH" --mcts-root "$MOCK_MCTS" --as-of 2026-12-27
+assert_exit_code "SC-11c: status missing rag_db" 0 "$LAST_RC"
+
+# SC-11d: kev-harness l1_enabled / entrypoints_available / node_effective_modes / active_traffic_allowed
+run_capture "${WORK_TMP}/sc11_kevh_default.out" "${WORK_TMP}/sc11_kevh_default.err" \
+  env -u KEVH_L1_ENABLED -u KEVH_NODE_WF_01_MODE -u KEVH_NODE_WF_03_MODE -u KEVH_NODE_WF_08_MODE -u KEVH_NODE_WF_12_MODE -u KEVH_NODE_WF_15_MODE \
+  MOCK_PENDING_MODE="zero" \
+  /bin/bash "$LOOP_CTL" status --json \
+  --workflow-root "$MOCK_WF" --rag-root "$MOCK_RAG" --ac-root "$SC11_AC" --ac-python "$SYS_PY" \
+  --ac-memory-fixture "$MOCK_MEM_JSON" --rag-db "$SC11_RAG_DB" --kevh-root "$MOCK_KEVH" --mcts-root "$MOCK_MCTS"
+
+run_capture "${WORK_TMP}/sc11_kevh_on.out" "${WORK_TMP}/sc11_kevh_on.err" \
+  env -u KEVH_NODE_WF_01_MODE -u KEVH_NODE_WF_03_MODE -u KEVH_NODE_WF_08_MODE -u KEVH_NODE_WF_12_MODE -u KEVH_NODE_WF_15_MODE \
+  KEVH_L1_ENABLED="1" MOCK_PENDING_MODE="zero" \
+  /bin/bash "$LOOP_CTL" status --json \
+  --workflow-root "$MOCK_WF" --rag-root "$MOCK_RAG" --ac-root "$SC11_AC" --ac-python "$SYS_PY" \
+  --ac-memory-fixture "$MOCK_MEM_JSON" --rag-db "$SC11_RAG_DB" --kevh-root "$MOCK_KEVH" --mcts-root "$MOCK_MCTS"
+
+KEVH_L1_ENABLED="1" KEVH_NODE_WF_03_MODE="0" KEVH_NODE_WF_12_MODE="l2_only" \
+  MOCK_PENDING_MODE="zero" run_capture "${WORK_TMP}/sc11_kevh_partial.out" "${WORK_TMP}/sc11_kevh_partial.err" \
+  /bin/bash "$LOOP_CTL" status --json \
+  --workflow-root "$MOCK_WF" --rag-root "$MOCK_RAG" --ac-root "$SC11_AC" --ac-python "$SYS_PY" \
+  --ac-memory-fixture "$MOCK_MEM_JSON" --rag-db "$SC11_RAG_DB" --kevh-root "$MOCK_KEVH" --mcts-root "$MOCK_MCTS"
+
+KEVH_L1_ENABLED="off" KEVH_NODE_WF_01_MODE="1" \
+  MOCK_PENDING_MODE="zero" run_capture "${WORK_TMP}/sc11_kevh_global_off.out" "${WORK_TMP}/sc11_kevh_global_off.err" \
+  /bin/bash "$LOOP_CTL" status --json \
+  --workflow-root "$MOCK_WF" --rag-root "$MOCK_RAG" --ac-root "$SC11_AC" --ac-python "$SYS_PY" \
+  --ac-memory-fixture "$MOCK_MEM_JSON" --rag-db "$SC11_RAG_DB" --kevh-root "$MOCK_KEVH" --mcts-root "$MOCK_MCTS"
+
+KEVH_L1_ENABLED="1" run_capture "${WORK_TMP}/sc11_kevh_missing.out" "${WORK_TMP}/sc11_kevh_missing.err" \
+  /bin/bash "$LOOP_CTL" status --json \
+  --workflow-root "$MOCK_WF" --rag-root "$MOCK_RAG" --ac-root "$SC11_AC" --ac-python "$SYS_PY" \
+  --ac-memory-fixture "$MOCK_MEM_JSON" --rag-db "$SC11_RAG_DB" --kevh-root "${WORK_TMP}/no-kevh" --mcts-root "$MOCK_MCTS"
+
+run_capture "${WORK_TMP}/sc11_nolink.out" "${WORK_TMP}/sc11_nolink.err" \
+  /bin/bash "$LOOP_CTL" status --no-link --json
+
+# SC-11e: doctor partial data source (staging configured, memory source unconfigured)
+run_capture "${WORK_TMP}/sc11_doc_partial.out" "${WORK_TMP}/sc11_doc_partial.err" \
+  env -u WORKFLOW_RAG_STAGING_DIR -u LOOP_CTL_AC_MEMORY_DIR -u LOOP_CTL_AC_MEMORY_FIXTURE \
+  HOME="$SC03_EMPTY_HOME" LOOP_CTL_DISABLE_SIBLING_AUTODISCOVER=1 \
+  /bin/bash "$LOOP_CTL" doctor --json \
+  --workflow-root "$MOCK_WF" --rag-root "$MOCK_RAG" --staging-dir "$SC03_STAGING" \
+  --ac-root "$MOCK_AC" --ac-python "$SYS_PY" --kevh-root "$MOCK_KEVH" --mcts-root "$MOCK_MCTS"
+assert_exit_code "SC-11e: doctor partial data source" 0 "$LAST_RC"
+
+# SC-11f: status with memory_source_unconfigured and missing rag_db -> conflict_reason="rag_db_unavailable" while preserving reason="memory_source_unconfigured"
+run_capture "${WORK_TMP}/sc11_mem_unconf.out" "${WORK_TMP}/sc11_mem_unconf.err" \
+  env -u WORKFLOW_RAG_STAGING_DIR -u LOOP_CTL_AC_MEMORY_DIR -u LOOP_CTL_AC_MEMORY_FIXTURE \
+  HOME="$SC03_EMPTY_HOME" LOOP_CTL_DISABLE_SIBLING_AUTODISCOVER=1 MOCK_PENDING_MODE="zero" \
+  /bin/bash "$LOOP_CTL" status --json \
+  --workflow-root "$MOCK_WF" --rag-root "$MOCK_RAG" --staging-dir "$SC03_STAGING" \
+  --ac-root "$SC11_AC" --ac-python "$SYS_PY" --rag-db "${WORK_TMP}/nonexistent_rag.sqlite" \
+  --kevh-root "$MOCK_KEVH" --mcts-root "$MOCK_MCTS" --as-of 2026-12-27
+assert_exit_code "SC-11f: status memory_source_unconfigured" 0 "$LAST_RC"
+assert_no_host_path_leak "SC-11f: status memory_source_unconfigured" "${WORK_TMP}/sc11_mem_unconf.out"
+
+# SC-11g: status with ac_root_missing -> rag_available=False, conflict_count=None, conflict_reason="rag_db_unavailable", reason="ac_root_missing"
+run_capture "${WORK_TMP}/sc11_ac_missing.out" "${WORK_TMP}/sc11_ac_missing.err" \
+  env -u WORKFLOW_RAG_STAGING_DIR -u LOOP_CTL_AC_MEMORY_DIR -u LOOP_CTL_AC_MEMORY_FIXTURE \
+  HOME="$SC03_EMPTY_HOME" LOOP_CTL_DISABLE_SIBLING_AUTODISCOVER=1 MOCK_PENDING_MODE="zero" \
+  /bin/bash "$LOOP_CTL" status --json \
+  --workflow-root "$MOCK_WF" --rag-root "$MOCK_RAG" --staging-dir "$SC03_STAGING" \
+  --ac-root "${WORK_TMP}/nonexistent_ac" --ac-python "$SYS_PY" --rag-db "${WORK_TMP}/nonexistent_rag.sqlite" \
+  --kevh-root "$MOCK_KEVH" --mcts-root "$MOCK_MCTS" --as-of 2026-12-27
+assert_exit_code "SC-11g: status ac_root_missing" 0 "$LAST_RC"
+
+python3 -B - "$WORK_TMP" <<'PY'
+import json, os, sys
+base = sys.argv[1]
+def load(name):
+    return json.load(open(os.path.join(base, name), encoding="utf-8"))
+
+ac_false = load("sc11_rag_false.out")["subsystems"]["agent-context"]
+assert ac_false["rag_available"] is False, ac_false
+assert ac_false["conflict_count"] is None, ac_false
+assert ac_false["conflict_reason"] == "rag_db_unavailable", ac_false
+assert ac_false["reason"] == "rag_db_unavailable", ac_false
+
+ac_t0 = load("sc11_rag_true_0.out")["subsystems"]["agent-context"]
+assert ac_t0["rag_available"] is True, ac_t0
+assert ac_t0["conflict_count"] == 0 and not isinstance(ac_t0["conflict_count"], bool), ac_t0
+assert ac_t0["conflict_reason"] is None, ac_t0
+assert ac_t0["reason"] is None, ac_t0
+
+ac_t1 = load("sc11_rag_true_1.out")["subsystems"]["agent-context"]
+assert ac_t1["rag_available"] is True, ac_t1
+assert ac_t1["conflict_count"] == 1 and not isinstance(ac_t1["conflict_count"], bool), ac_t1
+assert ac_t1["conflict_reason"] is None, ac_t1
+assert ac_t1["reason"] is None, ac_t1
+
+ac_miss = load("sc11_rag_missing.out")["subsystems"]["agent-context"]
+assert ac_miss["rag_available"] is False, ac_miss
+assert ac_miss["conflict_count"] is None, ac_miss
+assert ac_miss["conflict_reason"] == "rag_db_unavailable", ac_miss
+assert ac_miss["reason"] == "rag_db_unavailable", ac_miss
+
+expected_all_shadow = {nid: "shadow" for nid in ("WF-01", "WF-03", "WF-08", "WF-12", "WF-15")}
+expected_all_l2 = {nid: "l2_only" for nid in ("WF-01", "WF-03", "WF-08", "WF-12", "WF-15")}
+expected_all_standalone = {nid: "standalone" for nid in ("WF-01", "WF-03", "WF-08", "WF-12", "WF-15")}
+
+k_def = load("sc11_kevh_default.out")["subsystems"]["kev-harness"]
+assert k_def["l1_enabled"] is False, k_def
+assert k_def["active_traffic_allowed"] is False, k_def
+assert k_def["entrypoints_available"] is True, k_def
+assert k_def["node_effective_modes"] == expected_all_shadow, k_def
+
+k_on = load("sc11_kevh_on.out")["subsystems"]["kev-harness"]
+assert k_on["l1_enabled"] is False, k_on
+assert k_on["active_traffic_allowed"] is False, k_on
+assert k_on["entrypoints_available"] is True, k_on
+assert k_on["node_effective_modes"] == expected_all_shadow, k_on
+
+k_part = load("sc11_kevh_partial.out")["subsystems"]["kev-harness"]
+assert k_part["l1_enabled"] is False, k_part
+assert k_part["active_traffic_allowed"] is False, k_part
+assert k_part["entrypoints_available"] is True, k_part
+assert k_part["node_effective_modes"] == {
+    "WF-01": "shadow",
+    "WF-03": "l2_only",
+    "WF-08": "shadow",
+    "WF-12": "l2_only",
+    "WF-15": "shadow",
+}, k_part
+
+k_goff = load("sc11_kevh_global_off.out")["subsystems"]["kev-harness"]
+assert k_goff["l1_enabled"] is False, k_goff
+assert k_goff["active_traffic_allowed"] is False, k_goff
+assert k_goff["node_effective_modes"] == expected_all_l2, k_goff
+
+k_miss = load("sc11_kevh_missing.out")["subsystems"]["kev-harness"]
+assert k_miss["l1_enabled"] is False, k_miss
+assert k_miss["active_traffic_allowed"] is False, k_miss
+assert k_miss["entrypoints_available"] is False, k_miss
+assert k_miss["node_effective_modes"] == expected_all_shadow, k_miss
+
+k_nl = load("sc11_nolink.out")["subsystems"]["kev-harness"]
+assert k_nl["l1_enabled"] is False, k_nl
+assert k_nl["active_traffic_allowed"] is False, k_nl
+assert k_nl["entrypoints_available"] is False, k_nl
+assert k_nl["node_effective_modes"] == expected_all_standalone, k_nl
+
+doc_part = load("sc11_doc_partial.out")["summary"]
+assert doc_part["entrypoints_ready"] == 5, doc_part
+assert doc_part["data_sources_configured"] == 1, doc_part
+assert doc_part["healthy"] == 4, doc_part
+assert doc_part["unconfigured_sources"] == ["agent-context:memory_source_unconfigured"], doc_part
+
+ac_unconf = load("sc11_mem_unconf.out")["subsystems"]["agent-context"]
+assert ac_unconf["rag_available"] is False, ac_unconf
+assert ac_unconf["conflict_count"] is None, ac_unconf
+assert ac_unconf["conflict_reason"] == "rag_db_unavailable", ac_unconf
+assert ac_unconf["reason"] == "memory_source_unconfigured", ac_unconf
+
+ac_missing = load("sc11_ac_missing.out")["subsystems"]["agent-context"]
+assert ac_missing["rag_available"] is False, ac_missing
+assert ac_missing["conflict_count"] is None, ac_missing
+assert ac_missing["conflict_reason"] == "rag_db_unavailable", ac_missing
+assert ac_missing["reason"] == "ac_root_missing", ac_missing
+
+ac_nl = load("sc11_nolink.out")["subsystems"]["agent-context"]
+assert ac_nl["rag_available"] is False, ac_nl
+assert ac_nl["conflict_count"] is None, ac_nl
+assert ac_nl["conflict_reason"] == "rag_db_unavailable", ac_nl
+assert ac_nl["reason"] == "no_link_mode", ac_nl
+PY
+pass_case "SC-11: M9 Contract C3 (conflict_count nullability, kev-harness mode split, doctor partial sources) verified"
 
 printf '\nSummary: %d passed, %d failed\n' "$PASS_COUNT" "$FAIL_COUNT"
 if [ "$FAIL_COUNT" -ne 0 ]; then

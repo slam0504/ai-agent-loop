@@ -1106,6 +1106,7 @@ def probe_rag(roots: Mapping[str, Optional[str]], pending: Mapping[str, Any], no
             "stage": "As-Is",
             "status": "standalone",
             "available": False,
+            "data_source_configured": False,
             "pending_state": "unavailable",
             "pending_count": None,
             "reason": "no_link_mode",
@@ -1117,6 +1118,7 @@ def probe_rag(roots: Mapping[str, Optional[str]], pending: Mapping[str, Any], no
             "stage": "As-Is",
             "status": "unavailable",
             "available": False,
+            "data_source_configured": False,
             "pending_state": pending["state"],
             "pending_count": pending["count"],
             "reason": "rag_root_missing",
@@ -1129,16 +1131,27 @@ def probe_rag(roots: Mapping[str, Optional[str]], pending: Mapping[str, Any], no
     }
     checks = {k: _check_file(v) for k, v in files.items()}
     present_count = sum(1 for c in checks.values() if c["exists"] and c["readable"])
+    staging_dir = roots.get("staging_dir")
+    staging_configured = bool(
+        staging_dir and os.path.isdir(staging_dir) and os.access(staging_dir, os.R_OK)
+    )
+    if pending["state"] == "unavailable" and pending.get("reason") == "staging_dir_unavailable":
+        staging_configured = False
 
     if present_count == 0:
         status = "unavailable"
         reason: Optional[str] = "rag_scripts_missing"
+        staging_configured = False
     elif pending["state"] == "unknown":
         status = "unknown"
         reason = pending.get("reason")
     elif present_count == len(files):
         status = "available"
-        reason = None if pending["state"] in ("count", "zero") else pending.get("reason")
+        reason = (
+            None
+            if (pending["state"] in ("count", "zero") and staging_configured)
+            else (pending.get("reason") or "staging_dir_unavailable")
+        )
     else:
         status = "degraded"
         reason = "partial_rag_scripts_missing"
@@ -1147,11 +1160,51 @@ def probe_rag(roots: Mapping[str, Optional[str]], pending: Mapping[str, Any], no
         "stage": "As-Is",
         "status": status,
         "available": status in ("available", "degraded"),
+        "data_source_configured": staging_configured,
         "pending_state": pending["state"],
         "pending_count": pending["count"],
         "checks": checks,
         "reason": reason,
     }
+
+
+def _resolve_memory_source(
+    roots: Mapping[str, Optional[str]],
+    *,
+    require_readable: bool = False,
+) -> Tuple[Optional[str], Optional[str]]:
+    mem_fixture = roots.get("ac_memory_fixture")
+    mem_dir = roots.get("ac_memory_dir")
+    if mem_fixture is not None or mem_dir is not None:
+        if not require_readable:
+            return mem_fixture, mem_dir
+        valid_fixture = (
+            mem_fixture
+            if (mem_fixture and os.path.isfile(mem_fixture) and os.access(mem_fixture, os.R_OK))
+            else None
+        )
+        valid_dir: Optional[str] = None
+        if mem_dir and os.path.isdir(mem_dir) and os.access(mem_dir, os.R_OK):
+            try:
+                if any(Path(mem_dir).rglob("*.md")):
+                    valid_dir = mem_dir
+            except OSError:
+                valid_dir = None
+        return valid_fixture, valid_dir
+
+    if os.environ.get("LOOP_CTL_DISABLE_SIBLING_AUTODISCOVER") == "1":
+        return None, None
+    try:
+        default_mem_dir = Path.home() / ".config" / "agent-context" / "memories" / "approved"
+        if (
+            default_mem_dir.is_dir()
+            and os.access(str(default_mem_dir), os.R_OK)
+            and any(default_mem_dir.rglob("*.md"))
+        ):
+            return None, str(default_mem_dir)
+    except OSError:
+        return None, None
+    return None, None
 
 
 def probe_agent_context(
@@ -1167,8 +1220,11 @@ def probe_agent_context(
             "status": "standalone",
             "available": False,
             "memory_lifecycle": "standalone",
+            "memory_source_configured": False,
+            "rag_available": False,
             "stale_count": None,
             "conflict_count": None,
+            "conflict_reason": "rag_db_unavailable",
             "draft_candidate_count": None,
             "total_entries": None,
             "reason": "no_link_mode",
@@ -1181,8 +1237,11 @@ def probe_agent_context(
             "status": "unavailable",
             "available": False,
             "memory_lifecycle": "unavailable",
+            "memory_source_configured": False,
+            "rag_available": False,
             "stale_count": None,
             "conflict_count": None,
+            "conflict_reason": "rag_db_unavailable",
             "draft_candidate_count": None,
             "total_entries": None,
             "reason": "ac_root_missing",
@@ -1201,8 +1260,11 @@ def probe_agent_context(
             "status": "unavailable",
             "available": False,
             "memory_lifecycle": "unavailable",
+            "memory_source_configured": False,
+            "rag_available": False,
             "stale_count": None,
             "conflict_count": None,
+            "conflict_reason": "rag_db_unavailable",
             "draft_candidate_count": None,
             "total_entries": None,
             "checks": checks,
@@ -1246,8 +1308,11 @@ def probe_agent_context(
             "status": "unknown" if deep else "degraded",
             "available": False,
             "memory_lifecycle": f"unknown ({reason})" if deep else "unavailable",
+            "memory_source_configured": False,
+            "rag_available": False,
             "stale_count": None,
             "conflict_count": None,
+            "conflict_reason": "rag_db_unavailable",
             "draft_candidate_count": None,
             "total_entries": None,
             "checks": checks,
@@ -1255,29 +1320,26 @@ def probe_agent_context(
         }
 
     if not deep:
+        mem_fixture, mem_dir = _resolve_memory_source(roots, require_readable=True)
+        mem_configured = bool(mem_fixture or mem_dir)
         return {
             "stage": "As-Is",
             "status": "available",
             "available": True,
             "memory_lifecycle": "available",
+            "memory_source_configured": mem_configured,
+            "rag_available": None,
             "stale_count": None,
             "conflict_count": None,
+            "conflict_reason": None,
             "draft_candidate_count": None,
             "total_entries": None,
             "checks": checks,
-            "reason": None,
+            "reason": None if mem_configured else "memory_source_unconfigured",
         }
 
     # Resolve optional memory source (never crash if default ~/.config is sandboxed/missing)
-    mem_fixture = roots.get("ac_memory_fixture")
-    mem_dir = roots.get("ac_memory_dir")
-    if not mem_fixture and not mem_dir:
-        try:
-            default_mem_dir = Path.home() / ".config" / "agent-context" / "memories" / "approved"
-            if default_mem_dir.is_dir() and any(default_mem_dir.rglob("*.md")):
-                mem_dir = str(default_mem_dir)
-        except OSError:
-            mem_dir = None
+    mem_fixture, mem_dir = _resolve_memory_source(roots, require_readable=False)
 
     if not mem_fixture and not mem_dir:
         return {
@@ -1285,8 +1347,11 @@ def probe_agent_context(
             "status": "available",
             "available": True,
             "memory_lifecycle": "available",
+            "memory_source_configured": False,
+            "rag_available": False,
             "stale_count": None,
             "conflict_count": None,
+            "conflict_reason": "rag_db_unavailable",
             "draft_candidate_count": None,
             "total_entries": None,
             "checks": checks,
@@ -1298,8 +1363,12 @@ def probe_agent_context(
         cmd.extend(["--memory-fixture", mem_fixture])
     elif mem_dir:
         cmd.extend(["--memory-dir", mem_dir])
-    if roots.get("rag_db") and os.path.isfile(str(roots["rag_db"])):
-        cmd.extend(["--rag-db", str(roots["rag_db"])])
+    rag_db_raw = roots.get("rag_db")
+    rag_db_readable = bool(
+        rag_db_raw and os.path.isfile(str(rag_db_raw)) and os.access(str(rag_db_raw), os.R_OK)
+    )
+    if rag_db_readable:
+        cmd.extend(["--rag-db", str(rag_db_raw)])
     cmd.extend(["--as-of", as_of])
 
     rc, out, _err, exec_err = _run_ro_cmd(cmd, env_overrides={"PYTHONPATH": src_dir}, timeout_sec=10.0)
@@ -1310,8 +1379,11 @@ def probe_agent_context(
             "status": "unknown",
             "available": False,
             "memory_lifecycle": f"unknown ({reason})",
+            "memory_source_configured": True,
+            "rag_available": False,
             "stale_count": None,
             "conflict_count": None,
+            "conflict_reason": "rag_db_unavailable",
             "draft_candidate_count": None,
             "total_entries": None,
             "checks": checks,
@@ -1333,8 +1405,11 @@ def probe_agent_context(
             "status": "unknown",
             "available": False,
             "memory_lifecycle": f"unknown ({reason})",
+            "memory_source_configured": True,
+            "rag_available": False,
             "stale_count": None,
             "conflict_count": None,
+            "conflict_reason": "rag_db_unavailable",
             "draft_candidate_count": None,
             "total_entries": None,
             "checks": checks,
@@ -1352,25 +1427,41 @@ def probe_agent_context(
             "status": "unknown",
             "available": False,
             "memory_lifecycle": "unknown (missing_fields)",
+            "memory_source_configured": True,
+            "rag_available": False,
             "stale_count": None,
             "conflict_count": None,
+            "conflict_reason": "rag_db_unavailable",
             "draft_candidate_count": None,
             "total_entries": None,
             "checks": checks,
             "reason": "missing_fields",
         }
 
+    rag_available = bool(rag_db_readable and data.get("rag_available") is True)
+    if rag_available:
+        conflict_count: Optional[int] = len(conflict_list)
+        conflict_reason: Optional[str] = None
+        ac_reason: Optional[str] = None
+    else:
+        conflict_count = None
+        conflict_reason = "rag_db_unavailable"
+        ac_reason = "rag_db_unavailable"
+
     return {
         "stage": "As-Is",
         "status": "available",
         "available": True,
         "memory_lifecycle": "available",
+        "memory_source_configured": True,
+        "rag_available": rag_available,
         "stale_count": len(stale_list),
-        "conflict_count": len(conflict_list),
+        "conflict_count": conflict_count,
+        "conflict_reason": conflict_reason,
         "draft_candidate_count": len(draft_list) if isinstance(draft_list, list) else None,
         "total_entries": total_entries if isinstance(total_entries, int) and not isinstance(total_entries, bool) else None,
         "checks": checks,
-        "reason": None,
+        "reason": ac_reason,
     }
 
 
@@ -1600,13 +1691,55 @@ def _probe_calibration_telemetry(repo_root: str, private_mode: str) -> Dict[str,
     }
 
 
+_KEVH_L1_NODE_IDS = ("WF-01", "WF-03", "WF-08", "WF-12", "WF-15")
+_KEVH_DISABLE_TOKENS = frozenset({"0", "false", "off", "no", "disabled", "l2_only"})
+
+
+def _normalize_kevh_node_env_keys(node_id: str) -> Tuple[str, ...]:
+    upper = node_id.upper()
+    normalized = upper.replace("-", "_")
+    candidates = (
+        f"KEVH_NODE_{normalized}_MODE",
+        f"KEVH_NODE_{upper}_MODE",
+        f"KEVH_NODE_{node_id}_MODE",
+    )
+    deduped: List[str] = []
+    for key in candidates:
+        if key not in deduped:
+            deduped.append(key)
+    return tuple(deduped)
+
+
+def _is_kevh_disabled_value(raw: Any) -> bool:
+    if raw is None:
+        return False
+    return str(raw).strip().lower() in _KEVH_DISABLE_TOKENS
+
+
+def _resolve_kevh_node_modes(env: Mapping[str, str]) -> Dict[str, str]:
+    global_disabled = _is_kevh_disabled_value(env.get("KEVH_L1_ENABLED"))
+    modes: Dict[str, str] = {}
+    for node_id in _KEVH_L1_NODE_IDS:
+        if global_disabled or any(
+            _is_kevh_disabled_value(env.get(key))
+            for key in _normalize_kevh_node_env_keys(node_id)
+        ):
+            modes[node_id] = "l2_only"
+        else:
+            modes[node_id] = "shadow"
+    return modes
+
+
 def probe_kev_harness(roots: Mapping[str, Optional[str]], no_link: bool) -> Dict[str, Any]:
     if no_link:
         return {
             "stage": "To-Be/Shadow",
             "status": "standalone",
             "available": False,
+            "entrypoints_available": False,
             "l1_enabled": False,
+            "active_traffic_allowed": False,
+            "node_effective_modes": {nid: "standalone" for nid in _KEVH_L1_NODE_IDS},
             "private_dir_mode": "no-link",
             "calibration_telemetry": _empty_calibration_telemetry("standalone"),
             "reason": "no_link_mode",
@@ -1614,12 +1747,17 @@ def probe_kev_harness(roots: Mapping[str, Optional[str]], no_link: bool) -> Dict
 
     kevh_root = roots.get("kevh_root")
     private_mode = _describe_kevh_private_env()
+    node_modes = _resolve_kevh_node_modes(os.environ)
+    active_traffic_allowed = any(mode == "active" for mode in node_modes.values())
     if not kevh_root or not os.path.isdir(kevh_root):
         return {
             "stage": "To-Be/Shadow",
             "status": "unavailable",
             "available": False,
-            "l1_enabled": os.environ.get("KEVH_L1_ENABLED", "0") == "1",
+            "entrypoints_available": False,
+            "l1_enabled": bool(active_traffic_allowed),
+            "active_traffic_allowed": bool(active_traffic_allowed),
+            "node_effective_modes": node_modes,
             "private_dir_mode": private_mode,
             "calibration_telemetry": _empty_calibration_telemetry("unavailable"),
             "reason": "kevh_root_missing",
@@ -1632,8 +1770,9 @@ def probe_kev_harness(roots: Mapping[str, Optional[str]], no_link: bool) -> Dict
     }
     checks = {k: _check_file(v, require_exec=(k != "verify_specs")) for k, v in files.items()}
     present = sum(1 for c in checks.values() if c["exists"] and c["readable"])
+    entrypoints_available = present == len(files)
 
-    if present == len(files):
+    if entrypoints_available:
         status = "shadow"
         reason: Optional[str] = None
     elif present > 0:
@@ -1653,7 +1792,10 @@ def probe_kev_harness(roots: Mapping[str, Optional[str]], no_link: bool) -> Dict
         "stage": "To-Be/Shadow",
         "status": status,
         "available": present > 0,
-        "l1_enabled": os.environ.get("KEVH_L1_ENABLED", "0") == "1",
+        "entrypoints_available": bool(entrypoints_available),
+        "l1_enabled": bool(active_traffic_allowed),
+        "active_traffic_allowed": bool(active_traffic_allowed),
+        "node_effective_modes": node_modes,
         "private_dir_mode": private_mode,
         "calibration_telemetry": cal_telemetry,
         "checks": checks,
@@ -1862,6 +2004,47 @@ def _atomic_write_html(out_path: Path, content: str, known_paths: Sequence[str])
         raise SystemExit(EXIT_BLOCKED)
 
 
+def _summarize_doctor(raw_subs: Mapping[str, Mapping[str, Any]]) -> Dict[str, Any]:
+    ready_statuses = ("available", "shadow")
+    entrypoints_ready = 0
+    healthy = 0
+    data_sources_configured = 0
+    unconfigured_sources: List[str] = []
+
+    rag = raw_subs.get("rag-harness", {})
+    ac = raw_subs.get("agent-context", {})
+    if rag.get("data_source_configured") is True:
+        data_sources_configured += 1
+    if ac.get("memory_source_configured") is True:
+        data_sources_configured += 1
+
+    for name, sub in raw_subs.items():
+        if sub.get("status") not in ready_statuses:
+            continue
+        entrypoints_ready += 1
+        gap_reason: Optional[str] = None
+        if name == "rag-harness" and sub.get("data_source_configured") is not True:
+            gap_reason = "staging_dir_unavailable"
+        elif name == "agent-context" and sub.get("memory_source_configured") is not True:
+            gap_reason = "memory_source_unconfigured"
+
+        if gap_reason is not None:
+            unconfigured_sources.append(f"{name}:{gap_reason}")
+        else:
+            healthy += 1
+
+    return {
+        "healthy": healthy,
+        "entrypoints_ready": entrypoints_ready,
+        "data_sources_configured": data_sources_configured,
+        "unconfigured_sources": sorted(unconfigured_sources),
+        "degraded": sum(1 for s in raw_subs.values() if s["status"] == "degraded"),
+        "unavailable": sum(1 for s in raw_subs.values() if s["status"] == "unavailable"),
+        "unknown": sum(1 for s in raw_subs.values() if str(s["status"]).startswith("unknown")),
+        "standalone": sum(1 for s in raw_subs.values() if s["status"] == "standalone"),
+    }
+
+
 def _strip_checks(subsystems: Mapping[str, Mapping[str, Any]]) -> Dict[str, Any]:
     cleaned: Dict[str, Any] = {}
     for k, v in subsystems.items():
@@ -1921,13 +2104,7 @@ def main() -> int:
             "kev-harness": kevh,
             "mcts-dual-system": mcts,
         }
-        summary = {
-            "healthy": sum(1 for s in raw_subs.values() if s["status"] in ("available", "shadow")),
-            "degraded": sum(1 for s in raw_subs.values() if s["status"] == "degraded"),
-            "unavailable": sum(1 for s in raw_subs.values() if s["status"] == "unavailable"),
-            "unknown": sum(1 for s in raw_subs.values() if str(s["status"]).startswith("unknown")),
-            "standalone": sum(1 for s in raw_subs.values() if s["status"] == "standalone"),
-        }
+        summary = _summarize_doctor(raw_subs)
         payload = sanitize_payload(
             {
                 "schema": "loop-doctor/1",
