@@ -199,24 +199,27 @@ bash ~/dev/workflow/git-branch-workflow/skill/scripts/verify-trailers.sh \
 
 ## 階段 5：外圈回饋 — 專案正式知識閉環（`rag-harness`）
 
-當本輪任務產出了**值得整個專案長期遵守的新決策、介面規範或避坑守則**，透過草稿護欄回流至 `rag-harness`：
+當本輪任務產出了**值得整個專案長期遵守的新決策、介面規範或避坑守則**，透過草稿護欄與審核佇列回流至 `rag-harness`：
+
+> [!IMPORTANT]
+> **目標 Profile 必填欄位預檢**：`rag_draft.py check`、`rag_draft.py stage` 與 `tw_adapter.py sentinel` 會在驗證與寫入暫存區前，依目標 Profile 的 `required_frontmatter`（例如 `title`、`doc_id`、`document_type`、`status`、`owner`）進行預檢；只要缺少任一必填欄位（例如未填 `owner`）或格式不符，即立即拒絕並回報缺漏欄位，**絕不自動推定預設 `owner`**。
 
 ```bash
-# 1. 先以 rag_draft.py 檢查草稿是否符合 W001-W008（必須為 status: draft、不得含簽核欄位、不得直接寫入 knowledge_roots）
+# 1. 先以 rag_draft.py 檢查草稿是否符合 W001-W008 與目標 Profile required_frontmatter（必須為 status: draft、不得含簽核欄位、不得直接寫入 knowledge_roots）
 python3 ~/dev/rag-harness/setup/rag-lib/rag_draft.py check \
   --profile starter \
   --file .scratch/drafts/new-decision.md \
   --staging-dir .scratch/drafts \
   --corpus-root /path/to/my-knowledge-base
 
-# 2. 或透過 teamwork sentinel 介面檢核（合規 exit 0，違規 exit 1 並列出 W00x）
+# 2. 或透過 teamwork sentinel 介面檢核（合規 exit 0，違規 exit 1 並列出 W00x／PROFILE_VIOLATION）
 python3 ~/dev/rag-harness/setup/rag-lib/teamwork/tw_adapter.py sentinel \
   --profile starter \
   --file .scratch/drafts/new-decision.md \
   --staging-dir .scratch/drafts \
   --corpus-root /path/to/my-knowledge-base
 
-# 3. 通過後原子寫入隔離暫存區
+# 3. 通過預檢與護欄後，原子寫入隔離暫存區（若缺 owner 等必填欄位會直接拒絕，不自動推定）
 python3 ~/dev/rag-harness/setup/rag-lib/rag_draft.py stage \
   --profile starter \
   --staging-dir .scratch/drafts \
@@ -225,14 +228,47 @@ python3 ~/dev/rag-harness/setup/rag-lib/rag_draft.py stage \
   --corpus-root /path/to/my-knowledge-base
 ```
 
-**人工核准與生效**：
-1. 審閱暫存區草稿，確認無誤後將 `status` 改為 `approved`（依專案 Profile 補上簽核欄位）並移入正式 `knowledge_roots`。
-2. 重建 SQLite FTS5 索引，讓下一輪的 Explorer／Planner／Builder／Auditor 立刻查得到且能驗證 SHA-256 雜湊：
+**人工核准與生效（透過 `rag_queue.py`）**：
+1. 先以唯讀子命令 `list` 與 `show` 檢視待審佇列與草稿內容、建議目標路徑及潛在 `doc_id` 衝突：
    ```bash
-   python3 ~/dev/rag-harness/setup/rag-lib/rag.py index \
-     --db "$HOME/.local/share/rag-harness/rag.sqlite" \
-     --corpus /path/to/my-project.profile.json:/path/to/my-knowledge-base
+   python3 ~/dev/rag-harness/setup/rag-lib/rag_queue.py list \
+     --profile starter \
+     --staging-dir .scratch/drafts \
+     --corpus-root /path/to/my-knowledge-base \
+     --db "$HOME/.local/share/rag-harness/rag.sqlite"
+
+   python3 ~/dev/rag-harness/setup/rag-lib/rag_queue.py show my-proj-012 \
+     --profile starter \
+     --staging-dir .scratch/drafts \
+     --corpus-root /path/to/my-knowledge-base \
+     --db "$HOME/.local/share/rag-harness/rag.sqlite"
    ```
+2. 人工審閱確認後，透過 `rag_queue.py approve` 帶 `--confirm` 進行正式核准升版（可先加 `--dry-run` 做無寫入預檢；搭配 `--rebuild` 與 `--corpora-config` 可在升版後安全重建多語料共用索引）：
+   ```bash
+   python3 ~/dev/rag-harness/setup/rag-lib/rag_queue.py approve my-proj-012 \
+     --profile starter \
+     --staging-dir .scratch/drafts \
+     --corpus-root /path/to/my-knowledge-base \
+     --dest /path/to/my-knowledge-base/docs/decisions/my-proj-012.md \
+     --approved-by maintainer \
+     --approval-ref PR-42 \
+     --confirm \
+     --rebuild \
+     --db "$HOME/.local/share/rag-harness/rag.sqlite" \
+     --corpora-config /path/to/corpora.json
+   ```
+3. 若升版時未同步重建索引或重建中斷導致狀態停在 `promoted_index_pending`，請執行 `rag_queue.py repair-index --corpora-config` 安全補建多語料共用索引，讓下一輪 Explorer／Planner／Builder／Auditor 立即查得到並通過 SHA-256 雜湊驗證：
+   ```bash
+   python3 ~/dev/rag-harness/setup/rag-lib/rag_queue.py repair-index \
+     --db "$HOME/.local/share/rag-harness/rag.sqlite" \
+     --corpora-config /path/to/corpora.json \
+     --profile starter \
+     --staging-dir .scratch/drafts \
+     --corpus-root /path/to/my-knowledge-base
+   ```
+
+> [!CAUTION]
+> **索引防刪護欄邊界**：日常多語料維護一律使用 `rag_queue.py repair-index --corpora-config`。若直接呼叫 `rag.py index` 重建既有 SQLite 索引且語料清單遺漏了原本已索引的專案，預設會觸發 **fail-closed** 保護（回傳 **exit 2** 且原索引零變動）；唯有在明確要移除既有專案時，才應額外傳入 `--allow-drop-projects`。
 
 ---
 

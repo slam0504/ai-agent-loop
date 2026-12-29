@@ -9,6 +9,7 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd -P)"
 
 ARCH_DOC="${ARCH_DOC_OVERRIDE:-${REPO_ROOT}/docs/architecture.md}"
 README_FILE="${README_FILE_OVERRIDE:-${REPO_ROOT}/README.md}"
+DAILY_LOOP_DOC="${DAILY_LOOP_DOC_OVERRIDE:-${REPO_ROOT}/docs/daily-loop.md}"
 
 FAIL_COUNT=0
 
@@ -323,8 +324,33 @@ if check_file_exists "$README_FILE"; then
   assert_not_contains "$README_FILE" "三者如何互補與防漂移" "ARCH-05 updated five-project table description"
 fi
 
+if check_file_exists "$DAILY_LOOP_DOC"; then
+  DAILY_LOOP_STAGE5_HEADING='## 階段 5：外圈回饋 — 專案正式知識閉環（`rag-harness`）'
+
+  # @bdd-scenario: DAILY-05
+  assert_section_contains "$DAILY_LOOP_DOC" "$DAILY_LOOP_STAGE5_HEADING" "required_frontmatter" "DAILY-05 stage 5 profile required_frontmatter precheck"
+  assert_section_contains "$DAILY_LOOP_DOC" "$DAILY_LOOP_STAGE5_HEADING" "owner" "DAILY-05 stage 5 mentions owner field"
+  assert_section_contains "$DAILY_LOOP_DOC" "$DAILY_LOOP_STAGE5_HEADING" "不自動推定" "DAILY-05 stage 5 forbids auto-inferring owner"
+  assert_section_contains "$DAILY_LOOP_DOC" "$DAILY_LOOP_STAGE5_HEADING" "rag_queue.py" "DAILY-05 stage 5 uses rag_queue.py"
+  assert_section_contains "$DAILY_LOOP_DOC" "$DAILY_LOOP_STAGE5_HEADING" "rag_queue.py list" "DAILY-05 stage 5 uses rag_queue.py list"
+  assert_section_contains "$DAILY_LOOP_DOC" "$DAILY_LOOP_STAGE5_HEADING" "rag_queue.py show" "DAILY-05 stage 5 uses rag_queue.py show"
+  assert_section_contains "$DAILY_LOOP_DOC" "$DAILY_LOOP_STAGE5_HEADING" "rag_queue.py approve" "DAILY-05 stage 5 uses rag_queue.py approve"
+  assert_section_contains "$DAILY_LOOP_DOC" "$DAILY_LOOP_STAGE5_HEADING" "--confirm" "DAILY-05 stage 5 requires --confirm"
+  assert_section_contains "$DAILY_LOOP_DOC" "$DAILY_LOOP_STAGE5_HEADING" "repair-index" "DAILY-05 stage 5 documents repair-index"
+  assert_section_contains "$DAILY_LOOP_DOC" "$DAILY_LOOP_STAGE5_HEADING" "rag_queue.py repair-index" "DAILY-05 stage 5 uses rag_queue.py repair-index"
+  assert_section_contains "$DAILY_LOOP_DOC" "$DAILY_LOOP_STAGE5_HEADING" "--corpora-config" "DAILY-05 stage 5 requires --corpora-config"
+  assert_section_contains "$DAILY_LOOP_DOC" "$DAILY_LOOP_STAGE5_HEADING" "--allow-drop-projects" "DAILY-05 stage 5 documents --allow-drop-projects guardrail"
+  assert_section_contains "$DAILY_LOOP_DOC" "$DAILY_LOOP_STAGE5_HEADING" "fail-closed" "DAILY-05 stage 5 documents fail-closed index guard"
+  assert_section_contains "$DAILY_LOOP_DOC" "$DAILY_LOOP_STAGE5_HEADING" "exit 2" "DAILY-05 stage 5 documents exit 2 on omitted project"
+
+  # DAILY-05 negative assertions: deprecated manual promotion & single-corpus overwrite flow must be absent
+  assert_section_not_contains "$DAILY_LOOP_DOC" "$DAILY_LOOP_STAGE5_HEADING" '將 `status` 改為 `approved`（依專案 Profile 補上簽核欄位）並移入正式 `knowledge_roots`' "DAILY-05 no manual status rewrite"
+  assert_section_not_contains "$DAILY_LOOP_DOC" "$DAILY_LOOP_STAGE5_HEADING" '--corpus /path/to/my-project.profile.json:/path/to/my-knowledge-base' "DAILY-05 no deprecated single-corpus index command"
+  assert_section_not_contains "$DAILY_LOOP_DOC" "$DAILY_LOOP_STAGE5_HEADING" 'rag.py index \' "DAILY-05 no direct rag.py index overwrite command in stage 5"
+fi
+
 # @bdd-scenario: ARCH-06
-for doc_file in "$ARCH_DOC" "$README_FILE"; do
+for doc_file in "$ARCH_DOC" "$README_FILE" "$DAILY_LOOP_DOC"; do
   if [ -f "$doc_file" ]; then
     assert_not_contains "$doc_file" "/Users/" "ARCH-06 no macOS home path"
     assert_not_contains "$doc_file" "/home/" "ARCH-06 no Linux home path"
