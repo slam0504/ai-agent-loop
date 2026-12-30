@@ -337,6 +337,7 @@ python3 ~/dev/workflow/teamwork-workflow/skill/scripts/l0-state-gate.py telemetr
 
 - **CLI 旗標**：`--routing-telemetry <file>`、`--routing-telemetry-root <dir>`
 - **環境變數**：`LOOP_CTL_ROUTING_TELEMETRY`、`LOOP_CTL_ROUTING_TELEMETRY_ROOT`
+- **預設授權邊界**：未提供 `--routing-telemetry-root` 與 `LOOP_CTL_ROUTING_TELEMETRY_ROOT` 時，讀取邊界預設嚴格限縮於 `<ai-agent-loop-repo>/.scratch/`；欲讀取其他授權 `<run-dir>` 須顯式指定 `--routing-telemetry-root` 或 `LOOP_CTL_ROUTING_TELEMETRY_ROOT`，邊界外路徑回報 `unknown` / `path_escape`。
 - **四態語意（嚴格區分 `null` 與 `0`）**：
   - `available`：遙測檔案合法且通過邊界／白名單／不變量驗證，輸出實測統計（合法 0 行空檔各項計數為 `0`）。
   - `unavailable`：未配置遙測路徑或目標檔案不存在。

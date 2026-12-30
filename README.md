@@ -217,7 +217,7 @@ python -m mcts_engine calibrate --observations .private/observations.jsonl --lab
 
 ### 路由與熔斷遙測（唯讀總控 × `workflow` 日常入口）
 
-- **唯讀旗標與環境變數**：`scripts/loop-ctl.sh`（`status`／`dashboard`）支援 `--routing-telemetry <file>`、`--routing-telemetry-root <dir>` 與環境變數 `LOOP_CTL_ROUTING_TELEMETRY`、`LOOP_CTL_ROUTING_TELEMETRY_ROOT`（搭配 `O_NOFOLLOW`、1 MiB 檔案上限與路徑遮蔽，且禁止 `--out` 覆寫遙測來源）。
+- **唯讀旗標與環境變數**：`scripts/loop-ctl.sh`（`status`／`dashboard`）支援 `--routing-telemetry <file>`、`--routing-telemetry-root <dir>` 與環境變數 `LOOP_CTL_ROUTING_TELEMETRY`、`LOOP_CTL_ROUTING_TELEMETRY_ROOT`（搭配 `O_NOFOLLOW`、1 MiB 檔案上限與路徑遮蔽，且禁止 `--out` 覆寫遙測來源）；未提供 `--routing-telemetry-root` 與 `LOOP_CTL_ROUTING_TELEMETRY_ROOT` 時，讀取邊界預設嚴格限縮於 `<ai-agent-loop-repo>/.scratch/`（欲讀取其他授權 `<run-dir>` 須顯式指定 `--routing-telemetry-root` 或 `LOOP_CTL_ROUTING_TELEMETRY_ROOT`，邊界外路徑回報 `unknown` / `path_escape`）。
 - **四態語意與 `null` 契約**：`routing_telemetry.state` 區分為 `available`（合法檔案與 0 行空檔輸出實測或 `0`）、`unavailable`（未配置或缺檔）、`unknown`（毀損、超限、非白名單鍵、違規降級、`executed_abort != false`、symlink 或越界）、`standalone`（`--no-link` 獨立模式）；非 `available` 狀態所有指標欄位皆為 `null`，絕不以 `0` 取代。
 - **`workflow` 日常入口與不變量**：透過 `init-run.sh --triage-input`、`pre-audit.sh --telemetry-file --breaker-input --record-outcome` 與 `l0-state-gate.py telemetry`（含 `summarize`／`validate`）產出並核對同一快照，全程維持全等級禁降級、`2A recommend-only`（`executed_abort: false`）與 L1 `kev-harness` shadow-only（不開通正式流量）。
 

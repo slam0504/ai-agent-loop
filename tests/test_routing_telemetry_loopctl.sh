@@ -330,6 +330,64 @@ else
 fi
 
 # ============================================================================
+# B4: Default .scratch boundary enforced when routing-telemetry-root is omitted
+# ============================================================================
+run_isolated_loop_ctl "${WORK_TMP}/b4_fixture.out" "${WORK_TMP}/b4_fixture.err" \
+  status --json --routing-telemetry "${FIXTURE_DIR}/valid_multi.jsonl"
+if [ "$LAST_RC" -ne 0 ]; then
+  fail_case "B4a: no-root repo fixture outside .scratch expected exit 0, got ${LAST_RC}"
+elif assert_no_host_path_leak "B4a.stdout" "${WORK_TMP}/b4_fixture.out" && \
+     assert_no_host_path_leak "B4a.stderr" "${WORK_TMP}/b4_fixture.err"; then
+  check_rt_json "B4a: no-root repo fixture outside .scratch -> unknown/path_escape" \
+    "${WORK_TMP}/b4_fixture.out" "unknown" "path_escape" "*" "*"
+fi
+
+run_isolated_loop_ctl "${WORK_TMP}/b4_etc.out" "${WORK_TMP}/b4_etc.err" \
+  status --json --routing-telemetry "/etc/hosts"
+if [ "$LAST_RC" -ne 0 ]; then
+  fail_case "B4b: no-root /etc/hosts expected exit 0, got ${LAST_RC}"
+elif assert_no_host_path_leak "B4b.stdout" "${WORK_TMP}/b4_etc.out" && \
+     assert_no_host_path_leak "B4b.stderr" "${WORK_TMP}/b4_etc.err"; then
+  check_rt_json "B4b: no-root /etc/hosts -> unknown/path_escape" \
+    "${WORK_TMP}/b4_etc.out" "unknown" "path_escape" "*" "*"
+fi
+
+run_isolated_loop_ctl_with_env_rt "${FIXTURE_DIR}/valid_multi.jsonl" \
+  "${WORK_TMP}/b4_env.out" "${WORK_TMP}/b4_env.err" \
+  status --json
+if [ "$LAST_RC" -ne 0 ]; then
+  fail_case "B4c: no-root env outside .scratch expected exit 0, got ${LAST_RC}"
+elif assert_no_host_path_leak "B4c.stdout" "${WORK_TMP}/b4_env.out" && \
+     assert_no_host_path_leak "B4c.stderr" "${WORK_TMP}/b4_env.err"; then
+  check_rt_json "B4c: no-root env outside .scratch -> unknown/path_escape" \
+    "${WORK_TMP}/b4_env.out" "unknown" "path_escape" "*" "*"
+fi
+
+B4_DASH_HTML="${WORK_TMP}/b4_dash.html"
+run_isolated_loop_ctl "${WORK_TMP}/b4_dash.out" "${WORK_TMP}/b4_dash.err" \
+  dashboard --out "$B4_DASH_HTML" --json --routing-telemetry "${FIXTURE_DIR}/valid_multi.jsonl"
+if [ "$LAST_RC" -ne 0 ]; then
+  fail_case "B4d: no-root dashboard outside .scratch expected exit 0, got ${LAST_RC}"
+elif [ ! -f "$B4_DASH_HTML" ]; then
+  fail_case "B4d: no-root dashboard did not write HTML output"
+elif assert_no_host_path_leak "B4d.stdout" "${WORK_TMP}/b4_dash.out" && \
+     assert_no_host_path_leak "B4d.stderr" "${WORK_TMP}/b4_dash.err" && \
+     assert_no_host_path_leak "B4d.html" "$B4_DASH_HTML"; then
+  check_rt_json "B4d: no-root dashboard outside .scratch -> unknown/path_escape & zero path leak" \
+    "${WORK_TMP}/b4_dash.out" "unknown" "path_escape" "*" "*"
+fi
+
+run_isolated_loop_ctl "${WORK_TMP}/b4_missing.out" "${WORK_TMP}/b4_missing.err" \
+  status --json --routing-telemetry "${WORK_TMP}/no_such_file.jsonl"
+if [ "$LAST_RC" -ne 0 ]; then
+  fail_case "B4e: no-root missing file inside .scratch expected exit 0, got ${LAST_RC}"
+elif assert_no_host_path_leak "B4e.stdout" "${WORK_TMP}/b4_missing.out" && \
+     assert_no_host_path_leak "B4e.stderr" "${WORK_TMP}/b4_missing.err"; then
+  check_rt_json "B4e: no-root missing file inside .scratch -> unavailable/file_not_found" \
+    "${WORK_TMP}/b4_missing.out" "unavailable" "file_not_found" "*" "*"
+fi
+
+# ============================================================================
 # Dual-repo closed enum whitelists & task_id contract sync
 # ============================================================================
 FREE_TAG_FILE="${WORK_TMP}/free_tag.jsonl"

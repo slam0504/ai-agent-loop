@@ -121,7 +121,8 @@ SCRATCH_BASE="${REPO_ROOT}/.scratch"
 mkdir -p "$SCRATCH_BASE"
 WORK_TMP="${SCRATCH_BASE}/test_rt_e2e_$$"
 ISO_HOME="${WORK_TMP}/home"
-mkdir -p "$ISO_HOME"
+ISO_TMP="${WORK_TMP}/tmp"
+mkdir -p "$ISO_HOME" "$ISO_TMP"
 
 cleanup() {
   rm -rf "$WORK_TMP"
@@ -169,6 +170,7 @@ run_isolated() {
       GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES \
       GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT
     HOME="$ISO_HOME" \
+      TMPDIR="$ISO_TMP" \
       LC_ALL=C \
       PYTHONDONTWRITEBYTECODE=1 \
       LOOP_CTL_DISABLE_SIBLING_AUTODISCOVER=1 \

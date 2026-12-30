@@ -2201,8 +2201,25 @@ def _rt_open_dir_chain_nofollow(abs_dir: Path) -> Tuple[Optional[int], Optional[
                 pass
 
 
+def _normalize_rt_root(raw_dir: str) -> Tuple[Optional[Path], Optional[str]]:
+    root_err = _rt_validate_raw_path(raw_dir)
+    if root_err is not None:
+        return None, root_err
+    root_exp = os.path.expanduser(raw_dir)
+    if root_exp.startswith("~"):
+        return None, "invalid_root"
+    root_p = Path(root_exp)
+    abs_root = Path(os.path.abspath(str(root_p if root_p.is_absolute() else (Path.cwd() / root_p))))
+    if abs_root == Path("/") or _is_tmp_path(str(abs_root)):
+        return None, ("forbidden_tmp_path" if _is_tmp_path(str(abs_root)) else "invalid_root")
+    abs_root = _rt_normalize_darwin_var(abs_root)
+    if abs_root == Path("/") or _is_tmp_path(str(abs_root)):
+        return None, ("forbidden_tmp_path" if _is_tmp_path(str(abs_root)) else "invalid_root")
+    return abs_root, None
+
+
 def _rt_open_file_fd(
-    raw_file: str, raw_root: Optional[str]
+    raw_file: str, raw_root: Optional[str], default_root: str
 ) -> Tuple[str, Optional[int], Optional[str]]:
     file_err = _rt_validate_raw_path(raw_file)
     if file_err is not None:
@@ -2241,36 +2258,11 @@ def _rt_open_file_fd(
             return "unknown", None, "unreadable_file"
         return "found", file_fd, None
 
-    if raw_root is not None:
-        root_err = _rt_validate_raw_path(raw_root)
-        if root_err is not None:
-            return "unknown", None, root_err
-        root_exp = os.path.expanduser(raw_root)
-        if root_exp.startswith("~"):
-            return "unknown", None, "invalid_root"
-        root_p = Path(root_exp)
-        abs_root = Path(os.path.abspath(str(root_p if root_p.is_absolute() else (Path.cwd() / root_p))))
-        if abs_root == Path("/") or _is_tmp_path(str(abs_root)):
-            return "unknown", None, ("forbidden_tmp_path" if _is_tmp_path(str(abs_root)) else "invalid_root")
-        abs_root = _rt_normalize_darwin_var(abs_root)
-        if abs_root == Path("/") or _is_tmp_path(str(abs_root)):
-            return "unknown", None, ("forbidden_tmp_path" if _is_tmp_path(str(abs_root)) else "invalid_root")
-
-        root_fd, root_open_err = _rt_open_dir_chain_nofollow(abs_root)
-        if root_fd is None:
-            if root_open_err == "symlink_forbidden":
-                return "unknown", None, "symlink_forbidden"
-            return "unknown", None, "invalid_root"
-
+    def _open_rel_from_root_fd(
+        root_fd: int, rel_parts: Tuple[str, ...]
+    ) -> Tuple[str, Optional[int], Optional[str]]:
         cur_fd = root_fd
         try:
-            try:
-                rel_parts = abs_file.relative_to(abs_root).parts
-            except ValueError:
-                return "unknown", None, "path_escape"
-            if not rel_parts:
-                return "unknown", None, "not_regular_file"
-
             for seg in rel_parts[:-1]:
                 try:
                     next_fd = os.open(seg, dir_flags, dir_fd=cur_fd)
@@ -2301,19 +2293,54 @@ def _rt_open_file_fd(
                 except OSError:
                     pass
 
-    parent_fd, parent_err = _rt_open_dir_chain_nofollow(abs_file.parent)
-    if parent_fd is None:
-        if parent_err == "file_not_found":
-            return "unavailable", None, "file_not_found"
-        return "unknown", None, (parent_err or "invalid_parent_path")
+    if raw_root is not None:
+        abs_root, norm_err = _normalize_rt_root(raw_root)
+        if abs_root is None:
+            return "unknown", None, (norm_err or "invalid_root")
+
+        root_fd, root_open_err = _rt_open_dir_chain_nofollow(abs_root)
+        if root_fd is None:
+            if root_open_err == "symlink_forbidden":
+                return "unknown", None, "symlink_forbidden"
+            return "unknown", None, "invalid_root"
+
+        try:
+            rel_parts = abs_file.relative_to(abs_root).parts
+        except ValueError:
+            try:
+                os.close(root_fd)
+            except OSError:
+                pass
+            return "unknown", None, "path_escape"
+        if not rel_parts:
+            try:
+                os.close(root_fd)
+            except OSError:
+                pass
+            return "unknown", None, "not_regular_file"
+
+        return _open_rel_from_root_fd(root_fd, rel_parts)
+
+    abs_default_root, norm_err = _normalize_rt_root(default_root)
+    if abs_default_root is None:
+        return "unknown", None, (norm_err or "invalid_root")
 
     try:
-        return _open_leaf_in_dir(parent_fd, abs_file.name)
-    finally:
-        try:
-            os.close(parent_fd)
-        except OSError:
-            pass
+        rel_parts = abs_file.relative_to(abs_default_root).parts
+    except ValueError:
+        return "unknown", None, "path_escape"
+    if not rel_parts:
+        return "unknown", None, "not_regular_file"
+
+    root_fd, root_open_err = _rt_open_dir_chain_nofollow(abs_default_root)
+    if root_fd is None:
+        if root_open_err == "file_not_found":
+            return "unavailable", None, "file_not_found"
+        if root_open_err == "symlink_forbidden":
+            return "unknown", None, "symlink_forbidden"
+        return "unknown", None, (root_open_err or "invalid_root")
+
+    return _open_rel_from_root_fd(root_fd, rel_parts)
 
 
 def _probe_routing_telemetry(cfg: Mapping[str, Any], no_link: bool) -> Dict[str, Any]:
@@ -2325,8 +2352,9 @@ def _probe_routing_telemetry(cfg: Mapping[str, Any], no_link: bool) -> Dict[str,
         return _empty_routing_telemetry("unavailable", "routing_telemetry_unconfigured")
 
     raw_root = _resolve_raw_routing_telemetry_root(cfg)
+    default_root = str(Path(cfg["repo_root"]) / ".scratch")
 
-    open_state, file_fd_opt, open_reason = _rt_open_file_fd(raw_file, raw_root)
+    open_state, file_fd_opt, open_reason = _rt_open_file_fd(raw_file, raw_root, default_root)
     if open_state != "found" or file_fd_opt is None:
         return _empty_routing_telemetry(open_state, open_reason or "unreadable_file")
 
