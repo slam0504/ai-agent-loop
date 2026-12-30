@@ -50,6 +50,8 @@ usage() {
     '  --ac-memory-fixture <file>   Optional local memory JSON fixture (read-only)' \
     '  --roles-conf <file>          Optional roles.conf override path' \
     '  --as-of <YYYY-MM-DD>         Reference date for memory lifecycle evaluation' \
+    '  --routing-telemetry <file>   Optional read-only routing-telemetry/1 JSONL file' \
+    '  --routing-telemetry-root <dir> Optional allowed root for routing telemetry' \
     '  -h, --help                   Show this help message and exit 0' \
     '' \
     'Exit codes:' \
@@ -109,6 +111,10 @@ ROLES_CONF=""
 ROLES_CONF_SET=0
 AS_OF=""
 AS_OF_SET=0
+ROUTING_TELEMETRY=""
+ROUTING_TELEMETRY_SET=0
+ROUTING_TELEMETRY_ROOT=""
+ROUTING_TELEMETRY_ROOT_SET=0
 SHOW_HELP=0
 
 while [ "$#" -gt 0 ]; do
@@ -210,6 +216,18 @@ while [ "$#" -gt 0 ]; do
       AS_OF_SET=1
       shift 2
       ;;
+    --routing-telemetry)
+      _require_opt_val "$1" "$#" "${2:-}"
+      ROUTING_TELEMETRY="$2"
+      ROUTING_TELEMETRY_SET=1
+      shift 2
+      ;;
+    --routing-telemetry-root)
+      _require_opt_val "$1" "$#" "${2:-}"
+      ROUTING_TELEMETRY_ROOT="$2"
+      ROUTING_TELEMETRY_ROOT_SET=1
+      shift 2
+      ;;
     -*)
       printf 'Error: unknown option: %s\n' "$1" >&2
       usage >&2
@@ -286,6 +304,8 @@ print(json.dumps({
     "ac_memory_fixture": sys.argv[25] if sys.argv[26] == "1" else None,
     "roles_conf": sys.argv[27] if sys.argv[28] == "1" else None,
     "as_of": sys.argv[29] if sys.argv[30] == "1" else None,
+    "routing_telemetry": sys.argv[31] if sys.argv[32] == "1" else None,
+    "routing_telemetry_root": sys.argv[33] if sys.argv[34] == "1" else None,
 }))
 ' \
     "$REPO_ROOT" "$SUBCMD" "$JSON_MODE" "$NO_LINK" \
@@ -301,7 +321,9 @@ print(json.dumps({
     "$AC_MEMORY_DIR" "$AC_MEMORY_DIR_SET" \
     "$AC_MEMORY_FIXTURE" "$AC_MEMORY_FIXTURE_SET" \
     "$ROLES_CONF" "$ROLES_CONF_SET" \
-    "$AS_OF" "$AS_OF_SET"
+    "$AS_OF" "$AS_OF_SET" \
+    "$ROUTING_TELEMETRY" "$ROUTING_TELEMETRY_SET" \
+    "$ROUTING_TELEMETRY_ROOT" "$ROUTING_TELEMETRY_ROOT_SET"
 )
 
 LOOP_CTL_SCRIPT_DIR="$SCRIPT_DIR"
@@ -310,7 +332,8 @@ export LOOP_CTL_CFG_JSON LOOP_CTL_SCRIPT_DIR
 "$PY_BIN" -B -c '
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
+import errno
 import importlib.util
 import json
 import math
@@ -320,7 +343,7 @@ import re
 import stat
 import subprocess
 import sys
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Sequence, Tuple
 
 EXIT_OK = 0
 EXIT_BLOCKED = 2
@@ -363,6 +386,8 @@ def _build_source_overrides(cfg: Mapping[str, Any], no_link: bool) -> List[Dict[
         ("ac_memory_fixture", "--ac-memory-fixture"),
         ("roles_conf", "--roles-conf"),
         ("as_of", "--as-of"),
+        ("routing_telemetry", "--routing-telemetry"),
+        ("routing_telemetry_root", "--routing-telemetry-root"),
     )
     overrides: List[Dict[str, Any]] = []
     for cfg_key, cli_flag in override_specs:
@@ -405,6 +430,8 @@ def _collect_known_paths(cfg: Mapping[str, Any]) -> List[str]:
         "WORKFLOW_CONFIG",
         "WORKFLOW_RAG_CORPUS_ROOT",
         "KEV_HARNESS_PRIVATE_DIR",
+        "LOOP_CTL_ROUTING_TELEMETRY",
+        "LOOP_CTL_ROUTING_TELEMETRY_ROOT",
     ):
         val = os.environ.get(env_key, "")
         if val:
@@ -435,6 +462,8 @@ def _collect_known_paths(cfg: Mapping[str, Any]) -> List[str]:
         "ac_memory_dir",
         "ac_memory_fixture",
         "roles_conf",
+        "routing_telemetry",
+        "routing_telemetry_root",
     ):
         val = cfg.get(key)
         if isinstance(val, str) and val:
@@ -449,7 +478,7 @@ def _collect_known_paths(cfg: Mapping[str, Any]) -> List[str]:
         try:
             expanded.add(os.path.abspath(raw))
             expanded.add(os.path.realpath(raw))
-        except OSError:
+        except (OSError, ValueError):
             pass
     return sorted((p for p in expanded if len(p) > 1), key=len, reverse=True)
 
@@ -494,7 +523,99 @@ def _is_tmp_path(raw_path: str) -> bool:
     )
 
 
-def validate_out_path(raw_path: str, known_paths: Sequence[str]) -> Path:
+def _resolve_raw_routing_telemetry(cfg: Mapping[str, Any]) -> Optional[str]:
+    raw_file = cfg.get("routing_telemetry")
+    if raw_file is None:
+        env_file = os.environ.get("LOOP_CTL_ROUTING_TELEMETRY", "")
+        if env_file.strip():
+            raw_file = env_file.strip()
+        elif env_file and any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in env_file):
+            raw_file = env_file
+    if raw_file is None:
+        return None
+    return str(raw_file)
+
+
+def _resolve_raw_routing_telemetry_root(cfg: Mapping[str, Any]) -> Optional[str]:
+    raw_root = cfg.get("routing_telemetry_root")
+    if raw_root is None:
+        env_root = os.environ.get("LOOP_CTL_ROUTING_TELEMETRY_ROOT", "")
+        if env_root.strip():
+            raw_root = env_root.strip()
+        elif env_root and any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in env_root):
+            raw_root = env_root
+    if raw_root is None:
+        return None
+    return str(raw_root)
+
+
+def _path_norm_variants(abs_p: str, real_p: str) -> FrozenSet[str]:
+    variants = {os.path.normpath(abs_p), os.path.normpath(real_p)}
+    try:
+        parent_real = os.path.realpath(os.path.dirname(abs_p))
+        leaf = os.path.basename(abs_p)
+        if leaf:
+            variants.add(os.path.normpath(os.path.join(parent_real, leaf)))
+    except (OSError, ValueError):
+        pass
+    return frozenset(variants)
+
+
+def _path_stat_identities(candidates: Sequence[str]) -> FrozenSet[Tuple[int, int]]:
+    identities: set[Tuple[int, int]] = set()
+    for cand in candidates:
+        for stat_fn in (os.lstat, os.stat):
+            try:
+                st = stat_fn(cand)
+                identities.add((st.st_dev, st.st_ino))
+            except (OSError, ValueError):
+                pass
+    return frozenset(identities)
+
+
+def _out_overlaps_routing_telemetry(
+    out_abs: str, out_real: str, raw_rt: Optional[str]
+) -> bool:
+    if not raw_rt or not raw_rt.strip():
+        return False
+    if "\x00" in raw_rt or "\n" in raw_rt or "\r" in raw_rt:
+        return False
+    try:
+        rt_exp = os.path.expanduser(raw_rt)
+        rt_abs = os.path.abspath(rt_exp)
+        try:
+            rt_real = os.path.realpath(rt_abs)
+        except OSError:
+            rt_real = rt_abs
+    except (OSError, ValueError):
+        return False
+
+    out_norms = _path_norm_variants(out_abs, out_real)
+    rt_norms = _path_norm_variants(rt_abs, rt_real)
+    if out_norms & rt_norms:
+        return True
+
+    for out_cand in out_norms:
+        for rt_cand in rt_norms:
+            try:
+                if os.path.samefile(out_cand, rt_cand):
+                    return True
+            except (OSError, ValueError):
+                pass
+
+    out_ids = _path_stat_identities(tuple(out_norms))
+    rt_ids = _path_stat_identities(tuple(rt_norms))
+    if out_ids & rt_ids:
+        return True
+
+    return False
+
+
+def validate_out_path(
+    raw_path: str,
+    known_paths: Sequence[str],
+    telemetry_source: Optional[str] = None,
+) -> Path:
     if not raw_path or not raw_path.strip():
         sys.stderr.write("Error: --out path must not be empty\n")
         raise SystemExit(EXIT_BLOCKED)
@@ -516,6 +637,15 @@ def validate_out_path(raw_path: str, known_paths: Sequence[str]) -> Path:
         if _has_private_segment(candidate):
             sys.stderr.write("Error: --out refuses writing inside .private\n")
             raise SystemExit(EXIT_BLOCKED)
+
+    effective_rt = telemetry_source
+    if effective_rt is None:
+        env_rt = os.environ.get("LOOP_CTL_ROUTING_TELEMETRY", "")
+        if env_rt.strip():
+            effective_rt = env_rt.strip()
+    if _out_overlaps_routing_telemetry(abs_path, real_path, effective_rt):
+        sys.stderr.write("Error: --out refuses overwriting routing telemetry source\n")
+        raise SystemExit(EXIT_BLOCKED)
 
     out_p = Path(abs_path)
     if out_p.exists() and out_p.is_dir():
@@ -1691,6 +1821,641 @@ def _probe_calibration_telemetry(repo_root: str, private_mode: str) -> Dict[str,
     }
 
 
+_RT_SCHEMA_VERSION = "routing-telemetry/1"
+_RT_MAX_FILE_BYTES = 1048576
+_RT_MAX_LINE_BYTES = 8192
+_RT_VALID_ROUTES = ("fast", "standard", "mcts")
+_RT_ROUTE_RANK = {"fast": 0, "standard": 1, "mcts": 2}
+_RT_VALID_RISK_LEVELS = ("low", "medium", "high")
+_RT_VALID_BREAKER_STATES = ("closed", "open", "half-open")
+_RT_VALID_BREAKER_ACTIONS = ("continue", "abort_replan", "escalate_mcts")
+_RT_VALID_OUTCOME_RESULTS = ("passed", "failed", "reworked", "escalated")
+_RT_VALID_RISK_TAGS: FrozenSet[str] = frozenset(
+    {
+        "payment",
+        "billing",
+        "finance",
+        "financial",
+        "transaction",
+        "金流",
+        "auth",
+        "authz",
+        "authn",
+        "permission",
+        "rbac",
+        "acl",
+        "privilege",
+        "security_boundary",
+        "權限",
+        "batch_delete",
+        "bulk_delete",
+        "mass_delete",
+        "truncate",
+        "drop_table",
+        "批次刪除",
+        "irreversible_data_change",
+        "irreversible_data_mutation",
+        "irreversible_migration",
+        "destructive_migration",
+        "schema_drop",
+        "data_wipe",
+        "不可逆資料異動",
+        "l0_gate",
+        "l0_gates",
+        "l0_redline",
+        "l0_state_gate",
+        "l0_audit_gate",
+        "l0_閘門",
+        "l0閘門",
+    }
+)
+_RT_VALID_BREAKER_REASON_CODES: FrozenSet[str] = frozenset(
+    {
+        "consecutive_failures_threshold_reached",
+        "scope_out_of_bounds",
+        "half_open_probe_failed",
+        "circuit_already_open",
+        "absolute_path_forbidden",
+        "path_traversal_escape",
+        "invalid_path_type",
+        "invalid_empty_path",
+        "invalid_nul_byte",
+        "invalid_control_char",
+        "invalid_path",
+        "missing_observation",
+        "empty_sample",
+    }
+)
+_RT_COMMON_KEYS: FrozenSet[str] = frozenset({"schema", "event_type", "task_id", "ts"})
+_RT_TRIAGE_KEYS: FrozenSet[str] = _RT_COMMON_KEYS | frozenset(
+    {"features", "score", "risk_level", "l0_route", "adopted_route"}
+)
+_RT_TRIAGE_FEATURE_KEYS: FrozenSet[str] = frozenset(
+    {
+        "changed_files_count",
+        "cross_module_edges",
+        "similar_failure_count",
+        "spec_ambiguity",
+        "coverage_gap",
+        "matched_risk_tags",
+    }
+)
+_RT_BREAKER_KEYS: FrozenSet[str] = _RT_COMMON_KEYS | frozenset(
+    {
+        "state",
+        "should_trip",
+        "recommended_action",
+        "executed_abort",
+        "consecutive_failures",
+        "reason_codes",
+    }
+)
+_RT_OUTCOME_KEYS: FrozenSet[str] = _RT_COMMON_KEYS | frozenset({"result"})
+_RT_EVENT_KEYS: Dict[str, FrozenSet[str]] = {
+    "triage": _RT_TRIAGE_KEYS,
+    "breaker": _RT_BREAKER_KEYS,
+    "outcome": _RT_OUTCOME_KEYS,
+}
+_RT_TASK_ID_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
+_RT_UTC_ISO8601_RE = re.compile(
+    r"\A(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{1,6}))?(Z|\+00:00)\Z"
+)
+_RT_WINDOWS_DRIVE_RE = re.compile(r"[A-Za-z]:[\\/]")
+_RT_FORBIDDEN_PATH_PREFIX_RE = re.compile(
+    r"(?:^|[^A-Za-z0-9_])/(?:users|home|etc|tmp|private/tmp)(?:/|$)",
+    re.IGNORECASE,
+)
+_RT_FORBIDDEN_PATH_SUBSTRINGS = (
+    "/users/",
+    "/home/",
+    "/etc/",
+    "/tmp/",
+    "/private/tmp/",
+)
+
+
+class _RtValidationError(ValueError):
+    def __init__(self, reason_code: str) -> None:
+        super().__init__(reason_code)
+        self.reason_code = reason_code
+
+
+def _empty_routing_telemetry(state: str, reason: Optional[str]) -> Dict[str, Any]:
+    return {
+        "state": state,
+        "event_count": None,
+        "task_count": None,
+        "triage_count": None,
+        "breaker_event_count": None,
+        "outcome_count": None,
+        "l0_route_distribution": None,
+        "adopted_route_distribution": None,
+        "breaker_recommend_count": None,
+        "downgrade_violations": None,
+        "executed_abort_all_false": None,
+        "reason": _sanitize_reason(reason) if reason is not None else None,
+    }
+
+
+def _rt_reject_duplicate_keys(pairs: List[Tuple[str, Any]]) -> Dict[str, Any]:
+    obj: Dict[str, Any] = {}
+    for key, val in pairs:
+        if key in obj:
+            raise _RtValidationError("duplicate_json_key")
+        obj[key] = val
+    return obj
+
+
+def _rt_check_safe_string(value: str, *, allow_double_dot: bool = False) -> None:
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value):
+        raise _RtValidationError("forbidden_string_pattern")
+    if not allow_double_dot and ".." in value:
+        raise _RtValidationError("forbidden_string_pattern")
+    lower = value.lower()
+    for token in _RT_FORBIDDEN_PATH_SUBSTRINGS:
+        if token in lower:
+            raise _RtValidationError("forbidden_string_pattern")
+    if _RT_FORBIDDEN_PATH_PREFIX_RE.search(value) or _RT_WINDOWS_DRIVE_RE.search(value):
+        raise _RtValidationError("forbidden_string_pattern")
+
+
+def _rt_scan_all_strings(
+    obj: Any, depth: int = 0, *, allow_double_dot: bool = False
+) -> None:
+    if depth > 8:
+        raise _RtValidationError("invalid_structure")
+    if isinstance(obj, str):
+        _rt_check_safe_string(obj, allow_double_dot=allow_double_dot)
+    elif isinstance(obj, Mapping):
+        for key, val in obj.items():
+            if not isinstance(key, str):
+                raise _RtValidationError("invalid_structure")
+            _rt_check_safe_string(key)
+            _rt_scan_all_strings(
+                val,
+                depth + 1,
+                allow_double_dot=(depth == 0 and key == "task_id"),
+            )
+    elif isinstance(obj, (list, tuple)):
+        for item in obj:
+            _rt_scan_all_strings(item, depth + 1)
+
+
+def _rt_require_non_neg_int(value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise _RtValidationError("invalid_field_value")
+    return value
+
+
+def _rt_require_unit_float(value: Any) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise _RtValidationError("invalid_field_value")
+    try:
+        num = float(value)
+    except (ValueError, OverflowError, TypeError) as exc:
+        raise _RtValidationError("invalid_field_value") from exc
+    if not math.isfinite(num) or num < 0.0 or num > 1.0:
+        raise _RtValidationError("invalid_field_value")
+    return 0.0 if num == 0.0 else num
+
+
+def _rt_validate_utc_ts(value: Any) -> str:
+    if not isinstance(value, str):
+        raise _RtValidationError("invalid_timestamp")
+    match = _RT_UTC_ISO8601_RE.fullmatch(value)
+    if not match:
+        raise _RtValidationError("invalid_timestamp")
+    base, frac = match.group(1), match.group(2)
+    if frac is not None:
+        padded_frac = frac.ljust(6, "0")
+        iso_norm = f"{base}.{padded_frac}+00:00"
+    else:
+        iso_norm = f"{base}+00:00"
+    try:
+        parsed = datetime.fromisoformat(iso_norm)
+    except ValueError as exc:
+        raise _RtValidationError("invalid_timestamp") from exc
+    if parsed.tzinfo is None or parsed.utcoffset() != timedelta(0):
+        raise _RtValidationError("invalid_timestamp")
+    return value
+
+
+def _rt_validate_triage_features(raw_features: Any) -> None:
+    if not isinstance(raw_features, Mapping):
+        raise _RtValidationError("invalid_field_value")
+    actual_keys = set(raw_features.keys())
+    if actual_keys - _RT_TRIAGE_FEATURE_KEYS:
+        raise _RtValidationError("forbidden_or_unknown_key")
+    if _RT_TRIAGE_FEATURE_KEYS - actual_keys:
+        raise _RtValidationError("missing_required_key")
+    _rt_require_non_neg_int(raw_features["changed_files_count"])
+    _rt_require_non_neg_int(raw_features["cross_module_edges"])
+    _rt_require_non_neg_int(raw_features["similar_failure_count"])
+    _rt_require_unit_float(raw_features["spec_ambiguity"])
+    _rt_require_unit_float(raw_features["coverage_gap"])
+    tags = raw_features["matched_risk_tags"]
+    if not isinstance(tags, list):
+        raise _RtValidationError("invalid_field_value")
+    for tag in tags:
+        if not isinstance(tag, str) or tag not in _RT_VALID_RISK_TAGS:
+            raise _RtValidationError("invalid_risk_tag")
+
+
+def _rt_validate_reason_codes(value: Any) -> None:
+    if not isinstance(value, list):
+        raise _RtValidationError("invalid_field_value")
+    for code in value:
+        if not isinstance(code, str) or code not in _RT_VALID_BREAKER_REASON_CODES:
+            raise _RtValidationError("invalid_reason_code")
+
+
+def _rt_validate_event(parsed: Mapping[str, Any]) -> Tuple[str, str, Optional[str], Optional[str], bool]:
+    _rt_scan_all_strings(parsed)
+    schema = parsed.get("schema")
+    if not isinstance(schema, str) or schema != _RT_SCHEMA_VERSION:
+        raise _RtValidationError("invalid_schema")
+    event_type = parsed.get("event_type")
+    if not isinstance(event_type, str) or event_type not in _RT_EVENT_KEYS:
+        raise _RtValidationError("invalid_event_type")
+    expected_keys = _RT_EVENT_KEYS[event_type]
+    actual_keys = set(parsed.keys())
+    if actual_keys - expected_keys:
+        raise _RtValidationError("forbidden_or_unknown_key")
+    if expected_keys - actual_keys:
+        raise _RtValidationError("missing_required_key")
+    task_id = parsed["task_id"]
+    if not isinstance(task_id, str) or not _RT_TASK_ID_RE.fullmatch(task_id):
+        raise _RtValidationError("invalid_task_id")
+    _rt_validate_utc_ts(parsed["ts"])
+
+    if event_type == "triage":
+        _rt_validate_triage_features(parsed["features"])
+        _rt_require_unit_float(parsed["score"])
+        risk_level = parsed["risk_level"]
+        if not isinstance(risk_level, str) or risk_level not in _RT_VALID_RISK_LEVELS:
+            raise _RtValidationError("invalid_field_value")
+        l0_route = parsed["l0_route"]
+        adopted_route = parsed["adopted_route"]
+        if not isinstance(l0_route, str) or l0_route not in _RT_ROUTE_RANK:
+            raise _RtValidationError("invalid_route")
+        if not isinstance(adopted_route, str) or adopted_route not in _RT_ROUTE_RANK:
+            raise _RtValidationError("invalid_route")
+        if _RT_ROUTE_RANK[adopted_route] < _RT_ROUTE_RANK[l0_route]:
+            raise _RtValidationError("illegal_downgrade")
+        return event_type, task_id, l0_route, adopted_route, False
+
+    if event_type == "breaker":
+        b_state = parsed["state"]
+        if not isinstance(b_state, str) or b_state not in _RT_VALID_BREAKER_STATES:
+            raise _RtValidationError("invalid_field_value")
+        if not isinstance(parsed["should_trip"], bool):
+            raise _RtValidationError("invalid_field_value")
+        action = parsed["recommended_action"]
+        if not isinstance(action, str) or action not in _RT_VALID_BREAKER_ACTIONS:
+            raise _RtValidationError("invalid_field_value")
+        if parsed["executed_abort"] is not False:
+            raise _RtValidationError("executed_abort_violation")
+        _rt_require_non_neg_int(parsed["consecutive_failures"])
+        _rt_validate_reason_codes(parsed["reason_codes"])
+        return event_type, task_id, None, None, (action != "continue")
+
+    outcome_res = parsed["result"]
+    if not isinstance(outcome_res, str) or outcome_res not in _RT_VALID_OUTCOME_RESULTS:
+        raise _RtValidationError("invalid_field_value")
+    return event_type, task_id, None, None, False
+
+
+def _rt_validate_raw_path(raw_val: str) -> Optional[str]:
+    if not isinstance(raw_val, str) or not raw_val.strip():
+        return "invalid_path"
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in raw_val):
+        return "invalid_path"
+    if "\\" in raw_val or _RT_WINDOWS_DRIVE_RE.search(raw_val):
+        return "invalid_path"
+    if _is_tmp_path(raw_val):
+        return "forbidden_tmp_path"
+    if ".." in Path(raw_val).parts:
+        return "path_escape"
+    return None
+
+
+def _rt_normalize_darwin_var(abs_path: Path) -> Path:
+    parts = abs_path.parts
+    if sys.platform == "darwin" and len(parts) >= 2 and parts[0] == "/" and parts[1] == "var":
+        try:
+            if os.path.realpath("/var") == "/private/var":
+                return Path("/private/var", *parts[2:])
+        except OSError:
+            pass
+    return abs_path
+
+
+def _rt_open_dir_chain_nofollow(abs_dir: Path) -> Tuple[Optional[int], Optional[str]]:
+    norm_dir = _rt_normalize_darwin_var(abs_dir)
+    parts = norm_dir.parts
+    if not parts or parts[0] != "/":
+        return None, "invalid_parent_path"
+
+    dir_flags = os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0)
+    cur_fd = -1
+    try:
+        try:
+            cur_fd = os.open("/", dir_flags)
+        except OSError:
+            return None, "invalid_parent_path"
+
+        for seg in parts[1:]:
+            if seg in ("", "."):
+                continue
+            if seg == "..":
+                return None, "path_escape"
+            try:
+                next_fd = os.open(seg, dir_flags, dir_fd=cur_fd)
+            except FileNotFoundError:
+                return None, "file_not_found"
+            except OSError as exc:
+                if exc.errno == errno.ELOOP:
+                    return None, "symlink_forbidden"
+                try:
+                    seg_st = os.lstat(seg, dir_fd=cur_fd)
+                    if stat.S_ISLNK(seg_st.st_mode):
+                        return None, "symlink_forbidden"
+                except OSError:
+                    pass
+                return None, "invalid_parent_path"
+            prev_fd = cur_fd
+            cur_fd = next_fd
+            try:
+                os.close(prev_fd)
+            except OSError:
+                pass
+
+        result_fd = cur_fd
+        cur_fd = -1
+        return result_fd, None
+    finally:
+        if cur_fd >= 0:
+            try:
+                os.close(cur_fd)
+            except OSError:
+                pass
+
+
+def _normalize_rt_root(raw_dir: str) -> Tuple[Optional[Path], Optional[str]]:
+    root_err = _rt_validate_raw_path(raw_dir)
+    if root_err is not None:
+        return None, root_err
+    root_exp = os.path.expanduser(raw_dir)
+    if root_exp.startswith("~"):
+        return None, "invalid_root"
+    root_p = Path(root_exp)
+    abs_root = Path(os.path.abspath(str(root_p if root_p.is_absolute() else (Path.cwd() / root_p))))
+    if abs_root == Path("/") or _is_tmp_path(str(abs_root)):
+        return None, ("forbidden_tmp_path" if _is_tmp_path(str(abs_root)) else "invalid_root")
+    abs_root = _rt_normalize_darwin_var(abs_root)
+    if abs_root == Path("/") or _is_tmp_path(str(abs_root)):
+        return None, ("forbidden_tmp_path" if _is_tmp_path(str(abs_root)) else "invalid_root")
+    return abs_root, None
+
+
+def _rt_open_file_fd(
+    raw_file: str, raw_root: Optional[str], default_root: str
+) -> Tuple[str, Optional[int], Optional[str]]:
+    file_err = _rt_validate_raw_path(raw_file)
+    if file_err is not None:
+        return "unknown", None, file_err
+
+    file_exp = os.path.expanduser(raw_file)
+    if file_exp.startswith("~"):
+        return "unknown", None, "invalid_path"
+    file_p = Path(file_exp)
+    abs_file = Path(os.path.abspath(str(file_p if file_p.is_absolute() else (Path.cwd() / file_p))))
+    if _is_tmp_path(str(abs_file)):
+        return "unknown", None, "forbidden_tmp_path"
+    abs_file = _rt_normalize_darwin_var(abs_file)
+    if _is_tmp_path(str(abs_file)):
+        return "unknown", None, "forbidden_tmp_path"
+    if abs_file == Path("/") or not abs_file.name:
+        return "unknown", None, "not_regular_file"
+
+    dir_flags = os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0)
+    file_flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+
+    def _open_leaf_in_dir(dir_fd: int, leaf_name: str) -> Tuple[str, Optional[int], Optional[str]]:
+        try:
+            file_fd = os.open(leaf_name, file_flags, dir_fd=dir_fd)
+        except FileNotFoundError:
+            return "unavailable", None, "file_not_found"
+        except OSError as exc:
+            if exc.errno == errno.ELOOP:
+                return "unknown", None, "symlink_forbidden"
+            try:
+                leaf_st = os.lstat(leaf_name, dir_fd=dir_fd)
+                if stat.S_ISLNK(leaf_st.st_mode):
+                    return "unknown", None, "symlink_forbidden"
+            except OSError:
+                pass
+            return "unknown", None, "unreadable_file"
+        return "found", file_fd, None
+
+    def _open_rel_from_root_fd(
+        root_fd: int, rel_parts: Tuple[str, ...]
+    ) -> Tuple[str, Optional[int], Optional[str]]:
+        cur_fd = root_fd
+        try:
+            for seg in rel_parts[:-1]:
+                try:
+                    next_fd = os.open(seg, dir_flags, dir_fd=cur_fd)
+                except FileNotFoundError:
+                    return "unavailable", None, "file_not_found"
+                except OSError as exc:
+                    if exc.errno == errno.ELOOP:
+                        return "unknown", None, "symlink_forbidden"
+                    try:
+                        seg_st = os.lstat(seg, dir_fd=cur_fd)
+                        if stat.S_ISLNK(seg_st.st_mode):
+                            return "unknown", None, "symlink_forbidden"
+                    except OSError:
+                        pass
+                    return "unknown", None, "invalid_parent_path"
+                prev_fd = cur_fd
+                cur_fd = next_fd
+                try:
+                    os.close(prev_fd)
+                except OSError:
+                    pass
+
+            return _open_leaf_in_dir(cur_fd, rel_parts[-1])
+        finally:
+            if cur_fd >= 0:
+                try:
+                    os.close(cur_fd)
+                except OSError:
+                    pass
+
+    if raw_root is not None:
+        abs_root, norm_err = _normalize_rt_root(raw_root)
+        if abs_root is None:
+            return "unknown", None, (norm_err or "invalid_root")
+
+        root_fd, root_open_err = _rt_open_dir_chain_nofollow(abs_root)
+        if root_fd is None:
+            if root_open_err == "symlink_forbidden":
+                return "unknown", None, "symlink_forbidden"
+            return "unknown", None, "invalid_root"
+
+        try:
+            rel_parts = abs_file.relative_to(abs_root).parts
+        except ValueError:
+            try:
+                os.close(root_fd)
+            except OSError:
+                pass
+            return "unknown", None, "path_escape"
+        if not rel_parts:
+            try:
+                os.close(root_fd)
+            except OSError:
+                pass
+            return "unknown", None, "not_regular_file"
+
+        return _open_rel_from_root_fd(root_fd, rel_parts)
+
+    abs_default_root, norm_err = _normalize_rt_root(default_root)
+    if abs_default_root is None:
+        return "unknown", None, (norm_err or "invalid_root")
+
+    try:
+        rel_parts = abs_file.relative_to(abs_default_root).parts
+    except ValueError:
+        return "unknown", None, "path_escape"
+    if not rel_parts:
+        return "unknown", None, "not_regular_file"
+
+    root_fd, root_open_err = _rt_open_dir_chain_nofollow(abs_default_root)
+    if root_fd is None:
+        if root_open_err == "file_not_found":
+            return "unavailable", None, "file_not_found"
+        if root_open_err == "symlink_forbidden":
+            return "unknown", None, "symlink_forbidden"
+        return "unknown", None, (root_open_err or "invalid_root")
+
+    return _open_rel_from_root_fd(root_fd, rel_parts)
+
+
+def _probe_routing_telemetry(cfg: Mapping[str, Any], no_link: bool) -> Dict[str, Any]:
+    if no_link:
+        return _empty_routing_telemetry("standalone", "no_link_mode")
+
+    raw_file = _resolve_raw_routing_telemetry(cfg)
+    if raw_file is None:
+        return _empty_routing_telemetry("unavailable", "routing_telemetry_unconfigured")
+
+    raw_root = _resolve_raw_routing_telemetry_root(cfg)
+    default_root = str(Path(cfg["repo_root"]) / ".scratch")
+
+    open_state, file_fd_opt, open_reason = _rt_open_file_fd(raw_file, raw_root, default_root)
+    if open_state != "found" or file_fd_opt is None:
+        return _empty_routing_telemetry(open_state, open_reason or "unreadable_file")
+
+    file_fd = file_fd_opt
+    chunks: List[bytes] = []
+    total_bytes = 0
+    try:
+        fst = os.fstat(file_fd)
+        if not stat.S_ISREG(fst.st_mode):
+            return _empty_routing_telemetry("unknown", "not_regular_file")
+        if fst.st_size > _RT_MAX_FILE_BYTES:
+            return _empty_routing_telemetry("unknown", "file_too_large")
+        while True:
+            remaining = (_RT_MAX_FILE_BYTES + 1) - total_bytes
+            if remaining <= 0:
+                break
+            chunk = os.read(file_fd, min(65536, remaining))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total_bytes += len(chunk)
+            if total_bytes > _RT_MAX_FILE_BYTES:
+                return _empty_routing_telemetry("unknown", "file_too_large")
+    except OSError:
+        return _empty_routing_telemetry("unknown", "read_error")
+    finally:
+        try:
+            os.close(file_fd)
+        except OSError:
+            pass
+
+    raw_bytes = b"".join(chunks)
+    l0_dist: Dict[str, int] = {r: 0 for r in _RT_VALID_ROUTES}
+    adopted_dist: Dict[str, int] = {r: 0 for r in _RT_VALID_ROUTES}
+    task_ids = set()
+    triage_count = 0
+    breaker_event_count = 0
+    outcome_count = 0
+    breaker_recommend_count = 0
+
+    if raw_bytes:
+        for raw_line in raw_bytes.split(b"\n"):
+            if raw_line.endswith(b"\r"):
+                raw_line = raw_line[:-1]
+            if len(raw_line) > _RT_MAX_LINE_BYTES:
+                return _empty_routing_telemetry("unknown", "line_too_large")
+            if not raw_line:
+                continue
+            try:
+                line_text = raw_line.decode("utf-8")
+            except UnicodeDecodeError:
+                return _empty_routing_telemetry("unknown", "invalid_utf8")
+            if not line_text.strip():
+                continue
+            try:
+                parsed = json.loads(
+                    line_text,
+                    parse_constant=_reject_nonfinite_json,
+                    object_pairs_hook=_rt_reject_duplicate_keys,
+                )
+            except _RtValidationError as exc:
+                return _empty_routing_telemetry("unknown", exc.reason_code)
+            except (ValueError, OverflowError, TypeError, RecursionError):
+                return _empty_routing_telemetry("unknown", "invalid_json")
+            if not isinstance(parsed, dict):
+                return _empty_routing_telemetry("unknown", "invalid_json")
+            try:
+                et, tid, l0_r, ad_r, is_brk_rec = _rt_validate_event(parsed)
+            except _RtValidationError as exc:
+                return _empty_routing_telemetry("unknown", exc.reason_code)
+            task_ids.add(tid)
+            if et == "triage":
+                triage_count += 1
+                if l0_r is not None:
+                    l0_dist[l0_r] += 1
+                if ad_r is not None:
+                    adopted_dist[ad_r] += 1
+            elif et == "breaker":
+                breaker_event_count += 1
+                if is_brk_rec:
+                    breaker_recommend_count += 1
+            elif et == "outcome":
+                outcome_count += 1
+
+    event_count = triage_count + breaker_event_count + outcome_count
+    return {
+        "state": "available",
+        "event_count": event_count,
+        "task_count": len(task_ids),
+        "triage_count": triage_count,
+        "breaker_event_count": breaker_event_count,
+        "outcome_count": outcome_count,
+        "l0_route_distribution": l0_dist,
+        "adopted_route_distribution": adopted_dist,
+        "breaker_recommend_count": breaker_recommend_count,
+        "downgrade_violations": 0,
+        "executed_abort_all_false": True,
+        "reason": None,
+    }
+
+
 _KEVH_L1_NODE_IDS = ("WF-01", "WF-03", "WF-08", "WF-12", "WF-15")
 _KEVH_DISABLE_TOKENS = frozenset({"0", "false", "off", "no", "disabled", "l2_only"})
 
@@ -2062,7 +2827,11 @@ def main() -> int:
 
     out_target: Optional[Path] = None
     if cfg.get("out_path") is not None:
-        out_target = validate_out_path(cfg["out_path"], known_paths)
+        out_target = validate_out_path(
+            cfg["out_path"],
+            known_paths,
+            telemetry_source=_resolve_raw_routing_telemetry(cfg),
+        )
 
     roots = _resolve_roots(cfg)
     mode = "no-link" if no_link else "linked"
@@ -2146,6 +2915,7 @@ def main() -> int:
             "mcts-dual-system": mcts,
         }
     )
+    routing_telemetry = _probe_routing_telemetry(cfg, no_link)
 
     if subcmd == "status":
         payload = sanitize_payload(
@@ -2160,6 +2930,7 @@ def main() -> int:
                     "count": pending["count"],
                     "reason": pending["reason"],
                 },
+                "routing_telemetry": routing_telemetry,
             },
             known_paths,
         )
@@ -2177,11 +2948,23 @@ def main() -> int:
                     sys.stdout.write(f" ({s_reason})")
                 sys.stdout.write("\n")
             sys.stdout.write(pending["line"] + "\n")
+            rt = payload["routing_telemetry"]
+            rt_state = rt["state"]
+            if rt_state == "available":
+                rt_ev = rt["event_count"]
+                rt_tk = rt["task_count"]
+                sys.stdout.write(f"Routing Telemetry: available (events={rt_ev}, tasks={rt_tk})\n")
+            elif rt.get("reason"):
+                rt_reason = rt["reason"]
+                sys.stdout.write(f"Routing Telemetry: {rt_state} ({rt_reason})\n")
+            else:
+                sys.stdout.write(f"Routing Telemetry: {rt_state}\n")
         return EXIT_OK
 
     # subcmd == "dashboard"
     sanitized_subs = sanitize_payload(subsystems, known_paths)
     sanitized_pending = sanitize_payload(pending, known_paths)
+    sanitized_rt = sanitize_payload(routing_telemetry, known_paths)
     dimensions = sanitize_payload(_build_dimensions(sanitized_subs, sanitized_pending), known_paths)
     source_overrides = _build_source_overrides(cfg, no_link)
     render_neural_hud_html = _load_hud_renderer()
@@ -2193,6 +2976,7 @@ def main() -> int:
             "pending": sanitized_pending,
             "dimensions": dimensions,
             "source_overrides": source_overrides,
+            "routing_telemetry": sanitized_rt,
         }
     )
     rendered_html = sanitize_text_multiline(rendered_html, known_paths)
@@ -2220,6 +3004,7 @@ def main() -> int:
                     "count": sanitized_pending["count"],
                     "reason": sanitized_pending["reason"],
                 },
+                "routing_telemetry": sanitized_rt,
             },
             known_paths,
         )

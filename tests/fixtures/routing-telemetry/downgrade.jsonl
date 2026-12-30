@@ -1,0 +1,1 @@
+{"schema":"routing-telemetry/1","event_type":"triage","task_id":"task-downgrade","ts":"2026-12-30T12:00:00Z","features":{"changed_files_count":10,"cross_module_edges":5,"similar_failure_count":2,"spec_ambiguity":0.8,"coverage_gap":0.7,"matched_risk_tags":["security_boundary"]},"score":0.9,"risk_level":"high","l0_route":"mcts","adopted_route":"fast"}

@@ -215,6 +215,12 @@ python -m mcts_engine calibrate --observations .private/observations.jsonl --lab
 
 其中 `loop-ctl.sh status --json` 會自動探測預設 staging 目錄 `~/.local/share/rag-harness/staging`（可由 `LOOP_CTL_DISABLE_SIBLING_AUTODISCOVER=1` 隔離）並於 Wave 2 子系統附帶唯讀 `calibration_telemetry`；跨倉測試腳本則採可攜式 `resolve_ac_python()` 解析直譯器（優先序 `WAVE1_AC_PYTHON > WORKFLOW_AC_PYTHON > roles.conf > .venv`，無可用直譯器時 fail-closed）。
 
+### 路由與熔斷遙測（唯讀總控 × `workflow` 日常入口）
+
+- **唯讀旗標與環境變數**：`scripts/loop-ctl.sh`（`status`／`dashboard`）支援 `--routing-telemetry <file>`、`--routing-telemetry-root <dir>` 與環境變數 `LOOP_CTL_ROUTING_TELEMETRY`、`LOOP_CTL_ROUTING_TELEMETRY_ROOT`（搭配 `O_NOFOLLOW`、1 MiB 檔案上限與路徑遮蔽，且禁止 `--out` 覆寫遙測來源）；未提供 `--routing-telemetry-root` 與 `LOOP_CTL_ROUTING_TELEMETRY_ROOT` 時，讀取邊界預設嚴格限縮於 `<ai-agent-loop-repo>/.scratch/`（欲讀取其他授權 `<run-dir>` 須顯式指定 `--routing-telemetry-root` 或 `LOOP_CTL_ROUTING_TELEMETRY_ROOT`，邊界外路徑回報 `unknown` / `path_escape`）。
+- **四態語意與 `null` 契約**：`routing_telemetry.state` 區分為 `available`（合法檔案與 0 行空檔輸出實測或 `0`）、`unavailable`（未配置或缺檔）、`unknown`（毀損、超限、非白名單鍵、違規降級、`executed_abort != false`、symlink 或越界）、`standalone`（`--no-link` 獨立模式）；非 `available` 狀態所有指標欄位皆為 `null`，絕不以 `0` 取代。
+- **`workflow` 日常入口與不變量**：透過 `init-run.sh --triage-input`、`pre-audit.sh --telemetry-file --breaker-input --record-outcome` 與 `l0-state-gate.py telemetry`（含 `summarize`／`validate`）產出並核對同一快照，全程維持全等級禁降級、`2A recommend-only`（`executed_abort: false`）與 L1 `kev-harness` shadow-only（不開通正式流量）。
+
 ```bash
 # 1. 統一唯讀總控：status / doctor / pending / dashboard（支援 --no-link、--json、--out）
 bash scripts/loop-ctl.sh status --json
@@ -261,6 +267,8 @@ python3 ~/dev/rag-harness/setup/rag-lib/teamwork/tw_adapter.py explorer \
 | `KEVH_NODE_<ID>_MODE` | 否 | 設為 `l2_only` 時將單一節點（如 `KEVH_NODE_WF_01_MODE`）即時退回純 L2 | 依 `config/nodes.json` 或 `nodes.local.json` 節點 ID 設定 |
 | `KEVH_ROOT_<ALIAS>` | 否 | 覆寫 `kev-harness` 的 `config/roots.json` 專案別名路徑（如 `KEVH_ROOT_AI_AGENT_LOOP`） | 依本機目錄規劃自行設定 |
 | `MCTS_SYSTEM2_API_KEY` | 條件必填 | 供 `mcts-dual-system` 的 `python -m mcts_engine {run\|export\|calibrate}` 呼叫遠端或本地 System 2 推演端點時讀取憑證（請於執行環境注入，勿寫入版控檔案） | 依實際 System 2 模型供應商或本地推理閘道取得 |
+| `LOOP_CTL_ROUTING_TELEMETRY` | 否 | 供 `scripts/loop-ctl.sh`（`status`／`dashboard`）唯讀讀取指定的 `routing-telemetry/1` JSONL 檔案（等效 `--routing-telemetry`） | 各任務 `<run-dir>/routing-telemetry.jsonl` 路徑 |
+| `LOOP_CTL_ROUTING_TELEMETRY_ROOT` | 否 | 限定 `LOOP_CTL_ROUTING_TELEMETRY` 允許讀取的授權根目錄邊界（等效 `--routing-telemetry-root`） | 對應任務 `<run-dir>` 目錄路徑 |
 
 ## 資料夾結構
 
