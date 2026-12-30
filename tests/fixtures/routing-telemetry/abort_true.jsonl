@@ -1,0 +1,1 @@
+{"schema":"routing-telemetry/1","event_type":"breaker","task_id":"task-abort","ts":"2026-12-30T12:00:00Z","state":"open","should_trip":true,"recommended_action":"abort_replan","executed_abort":true,"consecutive_failures":3,"reason_codes":["consecutive_failures_threshold_reached"]}

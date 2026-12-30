@@ -392,6 +392,8 @@ _ALLOWED_OVERRIDE_FLAGS = frozenset({
     "--ac-memory-fixture",
     "--roles-conf",
     "--as-of",
+    "--routing-telemetry",
+    "--routing-telemetry-root",
 })
 
 _PENDING_OVERRIDE_FLAGS = frozenset({
@@ -474,6 +476,151 @@ def _format_audit_cmd(
     return " ".join(parts), has_redacted
 
 
+_VALID_RT_STATES = frozenset({"available", "unavailable", "unknown", "standalone"})
+_RT_ROUTES = ("fast", "standard", "mcts")
+
+
+def _null_routing_telemetry(state: str, reason: Optional[str]) -> Dict[str, Any]:
+    return {
+        "state": state,
+        "event_count": None,
+        "task_count": None,
+        "triage_count": None,
+        "breaker_event_count": None,
+        "outcome_count": None,
+        "l0_route_distribution": None,
+        "adopted_route_distribution": None,
+        "breaker_recommend_count": None,
+        "downgrade_violations": None,
+        "executed_abort_all_false": None,
+        "reason": reason,
+    }
+
+
+def _normalize_route_dist(raw: Any) -> Optional[Dict[str, int]]:
+    if not isinstance(raw, Mapping):
+        return None
+    out: Dict[str, int] = {}
+    for route in _RT_ROUTES:
+        val = _safe_int(raw.get(route))
+        if val is None or val < 0:
+            return None
+        out[route] = val
+    return out
+
+
+def _normalize_routing_telemetry(
+    payload: Mapping[str, Any], mode: str
+) -> Dict[str, Any]:
+    is_no_link = mode.strip().lower() in ("no-link", "standalone", "offline")
+    raw = payload.get("routing_telemetry")
+    if not isinstance(raw, Mapping):
+        if is_no_link:
+            return _null_routing_telemetry("standalone", "no_link_mode")
+        return _null_routing_telemetry("unavailable", "routing_telemetry_unconfigured")
+
+    raw_state = raw.get("state")
+    state = (
+        raw_state.strip().lower()
+        if isinstance(raw_state, str) and raw_state.strip().lower() in _VALID_RT_STATES
+        else "unknown"
+    )
+    raw_reason = raw.get("reason")
+    reason: Optional[str] = (
+        raw_reason.strip()
+        if isinstance(raw_reason, str) and raw_reason.strip()
+        else None
+    )
+
+    if state != "available":
+        return _null_routing_telemetry(state, reason)
+
+    event_count = _safe_int(raw.get("event_count"))
+    task_count = _safe_int(raw.get("task_count"))
+    triage_count = _safe_int(raw.get("triage_count"))
+    breaker_event_count = _safe_int(raw.get("breaker_event_count"))
+    outcome_count = _safe_int(raw.get("outcome_count"))
+    l0_dist = _normalize_route_dist(raw.get("l0_route_distribution"))
+    adopted_dist = _normalize_route_dist(raw.get("adopted_route_distribution"))
+    breaker_recommend_count = _safe_int(raw.get("breaker_recommend_count"))
+    downgrade_violations = _safe_int(raw.get("downgrade_violations"))
+    executed_abort_all_false = _safe_bool(raw.get("executed_abort_all_false"))
+
+    if (
+        any(
+            v is None or v < 0
+            for v in (
+                event_count,
+                task_count,
+                triage_count,
+                breaker_event_count,
+                outcome_count,
+                breaker_recommend_count,
+                downgrade_violations,
+            )
+        )
+        or l0_dist is None
+        or adopted_dist is None
+        or executed_abort_all_false is None
+    ):
+        return _null_routing_telemetry("unknown", "invalid_telemetry_payload")
+
+    return {
+        "state": "available",
+        "event_count": event_count,
+        "task_count": task_count,
+        "triage_count": triage_count,
+        "breaker_event_count": breaker_event_count,
+        "outcome_count": outcome_count,
+        "l0_route_distribution": l0_dist,
+        "adopted_route_distribution": adopted_dist,
+        "breaker_recommend_count": breaker_recommend_count,
+        "downgrade_violations": downgrade_violations,
+        "executed_abort_all_false": executed_abort_all_false,
+        "reason": None,
+    }
+
+
+def _format_routing_telemetry_display(
+    rt: Mapping[str, Any],
+) -> Tuple[str, str, str, str]:
+    state = str(rt.get("state") or "unknown")
+    reason = rt.get("reason")
+    reason_str = str(reason).strip() if isinstance(reason, str) and reason.strip() else ""
+    tone = _status_tone(state)
+
+    if state == "available":
+        ev = rt["event_count"]
+        tk = rt["task_count"]
+        tri = rt["triage_count"]
+        brk_ev = rt["breaker_event_count"]
+        out_ev = rt["outcome_count"]
+        brk_rec = rt["breaker_recommend_count"]
+        dg = rt["downgrade_violations"]
+        eaf = "true" if rt["executed_abort_all_false"] else "false"
+        l0 = rt["l0_route_distribution"]
+        ad = rt["adopted_route_distribution"]
+        metric_val = f"available (events={ev}, tasks={tk})"
+        audit_line = (
+            f"routing_telemetry: state=available events={ev} tasks={tk} "
+            f"triage={tri} breaker_recommend={brk_rec}"
+        )
+        bar_summary = (
+            f"events={ev}, tasks={tk} · triage={tri} breaker={brk_ev} outcome={out_ev} · "
+            f"l0(fast={l0['fast']} standard={l0['standard']} mcts={l0['mcts']}) · "
+            f"adopted(fast={ad['fast']} standard={ad['standard']} mcts={ad['mcts']}) · "
+            f"breaker_recommend={brk_rec} · downgrade_violations={dg} · "
+            f"executed_abort_all_false={eaf}"
+        )
+        return metric_val, audit_line, bar_summary, tone
+
+    suffix = f" ({reason_str})" if reason_str else ""
+    metric_val = f"{state}{suffix}" if (state == "unknown" and reason_str) else state
+    audit_line = f"routing_telemetry: state={state}{suffix}"
+    bar_summary = f"STATE: {state}{suffix} · METRICS: N/A"
+    return metric_val, audit_line, bar_summary, tone
+
+
 def _normalize_dimensions(
     payload: Mapping[str, Any],
     subsystems: Mapping[str, Mapping[str, Any]],
@@ -481,6 +628,7 @@ def _normalize_dimensions(
     as_of: str,
     mode: str = "linked",
     source_overrides: Optional[Sequence[Mapping[str, Any]]] = None,
+    routing_telemetry: Optional[Mapping[str, Any]] = None,
 ) -> List[Dict[str, Any]]:
     matched = _match_raw_dimensions(payload.get("dimensions"))
     is_no_link = mode.strip().lower() in ("no-link", "standalone", "offline")
@@ -494,6 +642,15 @@ def _normalize_dimensions(
     ac = subsystems["agent-context"]
     kevh = subsystems["kev-harness"]
     mcts = subsystems["mcts-dual-system"]
+
+    rt = (
+        routing_telemetry
+        if routing_telemetry is not None
+        else _normalize_routing_telemetry(payload, mode)
+    )
+    rt_metric_val, rt_audit_line, _rt_bar_summary, rt_tone = (
+        _format_routing_telemetry_display(rt)
+    )
 
     dimensions: List[Dict[str, Any]] = []
     for canon in _CANONICAL_DIMENSIONS:
@@ -538,17 +695,21 @@ def _normalize_dimensions(
                 {"label": "BREAKER", "value": caps["circuit_breaker"], "tone": _status_tone(caps["circuit_breaker"])},
                 {"label": "STATE_GATE", "value": caps["state_gate"], "tone": _status_tone(caps["state_gate"])},
                 {"label": "PENDING_SURF", "value": caps["pending_surface"], "tone": _status_tone(caps["pending_surface"])},
+                {"label": "ROUTING_TELEMETRY", "value": rt_metric_val, "tone": rt_tone},
             ]
             anomalies = [
                 f"{b['name']}={b['status']}"
                 for b in breakers
                 if b["tone"] != "ok"
             ]
+            if rt["state"] == "unknown":
+                anomalies.append(f"routing_telemetry={rt_metric_val}")
             micro: Dict[str, Any] = {"kind": "circuit_breakers", "breakers": breakers}
             audit_cmd, has_redacted = _format_audit_cmd("doctor", is_no_link, overrides, _DOCTOR_OVERRIDE_FLAGS)
             audit_logs = [
                 f"workflow[{wf['status']}]: triage={caps['triage']} breaker={caps['circuit_breaker']} gate={caps['state_gate']}",
                 f"workflow.dispatch: stage={stage} reason={wf['reason']}",
+                rt_audit_line,
             ]
             if has_redacted:
                 audit_logs.append("snapshot.overrides: host absolute paths redacted as <path>")
@@ -743,8 +904,15 @@ def build_hud_view_model(payload: Mapping[str, Any]) -> Dict[str, Any]:
     pending = _normalize_pending(payload)
     subsystems = _normalize_subsystems(payload)
     source_overrides = _normalize_source_overrides(payload.get("source_overrides"))
+    routing_telemetry = _normalize_routing_telemetry(payload, mode)
     dimensions = _normalize_dimensions(
-        payload, subsystems, pending, as_of, mode, source_overrides=source_overrides
+        payload,
+        subsystems,
+        pending,
+        as_of,
+        mode,
+        source_overrides=source_overrides,
+        routing_telemetry=routing_telemetry,
     )
 
     audit_feed: List[Dict[str, str]] = []
@@ -757,6 +925,7 @@ def build_hud_view_model(payload: Mapping[str, Any]) -> Dict[str, Any]:
         "mode": mode,
         "as_of": as_of,
         "pending": pending,
+        "routing_telemetry": routing_telemetry,
         "subsystems": subsystems,
         "subsystem_order": [name for name, _ in _CANONICAL_SUBSYSTEMS],
         "dimensions": dimensions,
@@ -1152,6 +1321,23 @@ def _render_ticker(vm: Mapping[str, Any]) -> str:
         "<div class=\"ticker-right\">"
         f"<span class=\"ticker-line\">{_esc(p['line'])}</span>"
         f"<span class=\"ticker-src\">SRC:{_esc(p['source'])}</span>"
+        "</div>"
+        "</section>"
+    )
+
+
+def _render_routing_telemetry_bar(vm: Mapping[str, Any]) -> str:
+    rt = vm["routing_telemetry"]
+    _metric_val, _audit_line, bar_summary, tone = _format_routing_telemetry_display(rt)
+    b_cls = _tone_badge_class(tone)
+    return (
+        f"<section class=\"hud-panel routing-bar tone-{_esc(tone)}\" aria-label=\"Routing Telemetry\">"
+        "<div class=\"routing-left\">"
+        "<span class=\"panel-tag\">ROUTING_TELEMETRY</span>"
+        f"<span class=\"badge {b_cls}\">{_esc(rt['state'])}</span>"
+        "</div>"
+        "<div class=\"routing-right\">"
+        f"<span class=\"routing-summary\">{_esc(bar_summary)}</span>"
         "</div>"
         "</section>"
     )
@@ -1939,6 +2125,23 @@ body {
 .ticker-unavailable .ticker-status,
 .ticker-unknown .ticker-status { color: #ff77b7; }
 .ticker-src { color: var(--muted); font-size: 0.72rem; }
+.routing-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  padding: 9px 16px;
+}
+.routing-left, .routing-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.routing-summary { color: #cbefff; word-break: break-word; }
 .table-wrap { overflow-x: auto; }
 .sub-table {
   width: 100%;
@@ -2463,6 +2666,7 @@ def render_neural_hud_html(payload: Mapping[str, Any]) -> str:
         "</div>\n"
         "</div>\n"
         f"{_render_ticker(vm)}\n"
+        f"{_render_routing_telemetry_bar(vm)}\n"
         f"{_render_subsystems_table(vm)}\n"
         "<footer class=\"hud-footer\">"
         "<span>AI-AGENT-LOOP // READ-ONLY NEURAL COGNITIVE HUD v2</span>"
