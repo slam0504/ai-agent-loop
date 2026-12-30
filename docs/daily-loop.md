@@ -295,4 +295,63 @@ python3 ~/dev/rag-harness/setup/rag-lib/rag_draft.py stage \
 
 至此，外圈團隊知識與內圈個人記憶全部完成更新——下一輪任務從階段 1 啟動時，整個體系就會帶著本輪累積的規範與脈絡繼續滾動。
 
+---
+
+## 路由與熔斷遙測閉環（`workflow` × `loop-ctl.sh`）
+
+日常循環可選用確定性路由與熔斷遙測（`routing-telemetry/1`）記錄分流決策、熔斷建議與任務結果，並由總控唯讀彙整至狀態 JSON 與離線 HUD；全流程遵守**全等級禁降級**、`2A recommend-only`（`executed_abort: false`，絕不自動中止）與 **L1 `kev-harness` shadow-only（不開通線上正式流量）**。
+
+### `workflow` 日常寫入與彙整入口
+
+每輪任務獨立使用各自的 `<run-dir>`，由日常腳本依序追加唯讀可核對的事件紀錄（`triage` → `breaker` → `outcome`）：
+
+```bash
+# 1. 初始化任務時記錄 L0 分流與採用路由（嚴禁降級：adopted_route 低於 l0_route 即以 exit 2 阻斷且不寫入）
+bash ~/dev/workflow/teamwork-workflow/skill/scripts/init-run.sh \
+  --triage-input <triage.json> \
+  --adopted-route standard \
+  <run-dir> <topic-slug> /path/to/repo
+
+# 2. 前置審計時寫入熔斷與任務結果，並在 review-pack.md 輸出「### 路由遙測」摘要
+bash ~/dev/workflow/teamwork-workflow/skill/scripts/pre-audit.sh \
+  --workdir /path/to/worktree \
+  --milestones <run-dir>/milestones.md \
+  --milestone M1 \
+  --round 1 \
+  --verify-cmd "<verify-cmd>" \
+  --output <run-dir>/review-pack.md \
+  --telemetry-file <run-dir>/routing-telemetry.jsonl \
+  --telemetry-allowed-root <run-dir> \
+  --breaker-input <breaker.json> \
+  --task-id <task-id> \
+  --record-outcome passed
+
+# 3. 驗證或彙整單一遙測檔（l0-state-gate.py telemetry）
+python3 ~/dev/workflow/teamwork-workflow/skill/scripts/l0-state-gate.py telemetry summarize \
+  --json --allowed-root <run-dir> --file <run-dir>/routing-telemetry.jsonl
+```
+
+### `loop-ctl.sh` 唯讀彙整與四態 `null` 語意
+
+`scripts/loop-ctl.sh`（`status` 與 `dashboard`）支援以 CLI 旗標或環境變數唯讀掛載上述遙測檔案（受固定 `dir_fd` + `O_NOFOLLOW`、1 MiB 檔案上限、單行 8 KiB 上限、封閉白名單與本機路徑遮蔽保護）：
+
+- **CLI 旗標**：`--routing-telemetry <file>`、`--routing-telemetry-root <dir>`
+- **環境變數**：`LOOP_CTL_ROUTING_TELEMETRY`、`LOOP_CTL_ROUTING_TELEMETRY_ROOT`
+- **四態語意（嚴格區分 `null` 與 `0`）**：
+  - `available`：遙測檔案合法且通過邊界／白名單／不變量驗證，輸出實測統計（合法 0 行空檔各項計數為 `0`）。
+  - `unavailable`：未配置遙測路徑或目標檔案不存在。
+  - `unknown`：JSONL 毀損、超限、含非白名單鍵、違規降級、`executed_abort != false`、symlink 或越界路徑（不阻擋其餘子系統）。
+  - `standalone`：搭配 `--no-link` 獨立運作模式，不讀取任何外部遙測檔。
+  - **強制契約**：非 `available` 狀態（`unavailable`、`unknown`、`standalone`）所有指標欄位皆為 `null`，絕不以 `0` 取代。
+
+```bash
+bash scripts/loop-ctl.sh status --json \
+  --routing-telemetry <run-dir>/routing-telemetry.jsonl \
+  --routing-telemetry-root <run-dir>
+
+bash scripts/loop-ctl.sh dashboard --out .scratch/dash.html --json \
+  --routing-telemetry <run-dir>/routing-telemetry.jsonl \
+  --routing-telemetry-root <run-dir>
+```
+
 遇到異常或需要卸載？請參閱 [健康檢查、排錯與安全卸載](troubleshooting.md)。
