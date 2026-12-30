@@ -337,7 +337,7 @@ Plan-Audit-Status: reviewed
 
 1. **分階段 BDD 測試與清單邊界對齊（對應 R1 B4）**：
    - M1 僅於整合分支提交經使用者核准之 v1 規格（`docs/acceptance/routing-telemetry.md`，tag `routing-telemetry-base-v1`）。
-   - 依 `bdd-acceptance` §3.4／§9 多階段紅燈規範，每個實作階段 `p<N>` 由紅燈提交（trailer `Phase: routing-telemetry-p<N>`）於階段分支追加對應案例列至 `docs/acceptance/routing-telemetry.tests.md`，並建立 `tests/test_routing_telemetry_p<N>_bdd.py`；因此 M6（`p1`）允許修改檔案納入 `docs/acceptance/routing-telemetry.tests.md`、`tests/test_routing_telemetry_p1_bdd.py`，並同時提供本規劃書所列 `tests/test_routing_telemetry_loopctl.sh` 驗證入口與 `tests/fixtures/routing-telemetry/*`。
+   - 依 `bdd-acceptance` §3.4／§9 多階段紅燈規範，每個實作階段 `p<N>` 由紅燈提交（trailer `Phase: routing-telemetry-p<N>`）於階段分支追加對應案例列至 `docs/acceptance/routing-telemetry.tests.md`，並建立 `tests/test_routing_telemetry_p<N>_bdd.py`；因此 M6（`p1`）允許修改檔案納入 `docs/acceptance/routing-telemetry.tests.md`、`tests/test_routing_telemetry_p1_bdd.py`、`tests/test_routing_telemetry_loopctl.sh` 與 `tests/fixtures/routing-telemetry/*`，M7（`p2`）允許修改檔案納入 `docs/acceptance/routing-telemetry.tests.md`、`tests/test_routing_telemetry_p2_bdd.py`、`tests/test_routing_telemetry_e2e.sh`、`docs/daily-loop.md` 與 `README.md`。
    - `ac_trace.py` 驗收指令使用標準 JUnit runner：`PYTHONDONTWRITEBYTECODE=1 python3 -B <workflow>/bdd-acceptance/tools/junit_runner.py --out {junit_dir} --pattern 'test_routing_telemetry_p*.py' tests`（單階段部分驗收以 `--run --cases <IDs>` 並預期 exit 3；4.6／4.7 完整驗收不帶 `--cases` 並預期 exit 0）。
 2. **雙倉封閉列舉白名單與 `task_id` 契約同步（對齊 `workflow` M2 R2）**：
    - `triage.features.matched_risk_tags` 僅接受 `l0-triage.py` 之 `HARD_RISK_TAGS` 正規化集合（35 項封閉列舉）。
