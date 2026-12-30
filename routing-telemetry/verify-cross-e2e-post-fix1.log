@@ -1,0 +1,16 @@
+=== Cross-repo E2E post-fix1: ai-agent-loop-rt=d7f6465 x workflow-rt=914b650ea0ae26c668d58fdba67ecde4a22f3506 ===
+[PASS] E2E Step 1: init-run.sh --triage-input (exit 0)
+[PASS] E2E Step 2: pre-audit.sh --breaker-input --record-outcome escalated (exit 0, 2A recommend-only)
+[PASS] E2E Step 3: workflow l0-state-gate.py telemetry summarize --json (exit 0)
+[PASS] E2E Step 4: loop-ctl.sh status --json (exit 0)
+[PASS] E2E Step 5: loop-ctl.sh dashboard --out --json (exit 0)
+[PASS] E2E Path Hygiene: zero host path leak in status, dashboard, and hud.html
+[PASS] E2E Step 6: 5-way same-snapshot parity (JSONL, review-pack, workflow, status, dashboard)
+[PASS] Drift (valid_multi.jsonl): workflow & loop-ctl parity verified
+[PASS] Drift (empty.jsonl): workflow & loop-ctl parity verified
+[PASS] Drift (corrupt.jsonl): workflow & loop-ctl parity verified
+[PASS] Drift (downgrade.jsonl): workflow & loop-ctl parity verified
+[PASS] Drift (abort_true.jsonl): workflow & loop-ctl parity verified
+[PASS] Drift (forbidden_key.jsonl): workflow & loop-ctl parity verified
+SUMMARY: PASS=13 FAIL=0
+=== CROSS-REPO E2E POST-FIX1 PASSED ===
