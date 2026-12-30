@@ -1,0 +1,485 @@
+=== Post-commit verification on HEAD=67ffb8164e3b6d0d9e8e0c44bc969cdeffa098e8 (workflow-root=/Users/eason/playground/workflow-rt) ===
+[INFO] Running routing-telemetry loop-ctl suite with /usr/bin/python3 (3.9.6)
+[PASS] B1a: CLI same absolute path (exit 2, SHA-256 unchanged, zero path leak)
+[PASS] B1b: CLI relative path alias (exit 2, SHA-256 unchanged, zero path leak)
+[PASS] B1c: CLI symlink --out pointing to source (exit 2, SHA-256 unchanged, zero path leak)
+[PASS] B1d: CLI symlinked parent directory alias (exit 2, SHA-256 unchanged, zero path leak)
+[PASS] B1e: CLI hardlink --out to source (exit 2, SHA-256 unchanged, zero path leak)
+[PASS] B1f: env LOOP_CTL_ROUTING_TELEMETRY same path (exit 2, SHA-256 unchanged, zero path leak)
+[PASS] B2: 3000B nested JSON (status, Python 3.9.6)
+[PASS] B2: 8000B nested JSON (status, Python 3.9.6)
+[PASS] B2: 3000B nested JSON (dashboard, Python 3.9.6)
+[PASS] B2: 8000B nested JSON (dashboard, Python 3.9.6)
+[PASS] B3a: allowed_root ancestor symlink -> unknown/symlink_forbidden
+[PASS] B3b: allowed_root self symlink -> unknown/symlink_forbidden
+[PASS] B3c: no-root parent symlink -> unknown/symlink_forbidden
+[PASS] B3d: no-root leaf symlink -> unknown/symlink_forbidden
+[PASS] B3e: no-root valid real file in .scratch -> available
+[PASS] B4a: no-root repo fixture outside .scratch -> unknown/path_escape
+[PASS] B4b: no-root /etc/hosts -> unknown/path_escape
+[PASS] B4c: no-root env outside .scratch -> unknown/path_escape
+[PASS] B4d: no-root dashboard outside .scratch -> unknown/path_escape & zero path leak
+[PASS] B4e: no-root missing file inside .scratch -> unavailable/file_not_found
+[PASS] Contract-1: free-text matched_risk_tags rejected
+[PASS] Contract-2: unknown breaker reason_codes rejected
+[PASS] Contract-3: empty breaker reason_codes accepted
+[PASS] Contract-4: valid task_id='a..b' accepted
+[PASS] Contract-5 (bad1): invalid task_id rejected
+[PASS] Contract-5 (bad2): invalid task_id rejected
+[PASS] Contract-5 (bad3): invalid task_id rejected
+[PASS] Contract-5 (bad4): invalid task_id rejected
+test_AALRT_S01_1_loop_ctl_valid_and_empty_routing_telemetry (test_routing_telemetry_p1_bdd.AalRoutingTelemetryP1BddTests)
+AALRT_S01_1: read valid_multi.jsonl and empty.jsonl via CLI flags & env vars. ... ok
+test_AALRT_S01_2_loop_ctl_four_states_null_and_fail_safe (test_routing_telemetry_p1_bdd.AalRoutingTelemetryP1BddTests)
+AALRT_S01_2: unavailable, unknown (corrupt/oversize/violations/symlink/escape), standalone. ... ok
+test_AALRT_S02_1_dashboard_hud_renders_four_states_safely (test_routing_telemetry_p1_bdd.AalRoutingTelemetryP1BddTests)
+AALRT_S02_1: dashboard --out --json renders 4 states safely with existing keys intact. ... ok
+test_AALRT_S02_2_existing_loop_ctl_hud_redline_threshold_suites_pass (test_routing_telemetry_p1_bdd.AalRoutingTelemetryP1BddTests)
+AALRT_S02_2: existing loop-ctl, HUD, redline, and threshold suites pass. ... ok
+
+----------------------------------------------------------------------
+Ran 4 tests in 28.349s
+
+OK
+[PASS] BDD unittest suite (test_routing_telemetry_p1_bdd.py)
+SUMMARY: PASS=29 FAIL=0
+[PASS] E2E Step 1: init-run.sh --triage-input (exit 0)
+[PASS] E2E Step 2: pre-audit.sh --breaker-input --record-outcome escalated (exit 0, 2A recommend-only)
+[PASS] E2E Step 3: workflow l0-state-gate.py telemetry summarize --json (exit 0)
+[PASS] E2E Step 4: loop-ctl.sh status --json (exit 0)
+[PASS] E2E Step 5: loop-ctl.sh dashboard --out --json (exit 0)
+[PASS] E2E Path Hygiene: zero host path leak in status, dashboard, and hud.html
+[PASS] E2E Step 6: 5-way same-snapshot parity (JSONL, review-pack, workflow, status, dashboard)
+[PASS] Drift (valid_multi.jsonl): workflow & loop-ctl parity verified
+[PASS] Drift (empty.jsonl): workflow & loop-ctl parity verified
+[PASS] Drift (corrupt.jsonl): workflow & loop-ctl parity verified
+[PASS] Drift (downgrade.jsonl): workflow & loop-ctl parity verified
+[PASS] Drift (abort_true.jsonl): workflow & loop-ctl parity verified
+[PASS] Drift (forbidden_key.jsonl): workflow & loop-ctl parity verified
+SUMMARY: PASS=13 FAIL=0
+[PASS] SC-01a: bash -n scripts/loop-ctl.sh
+[PASS] SC-01b: --help (exit 0)
+[PASS] SC-01c: missing subcommand (exit 64)
+[PASS] SC-01d: unknown subcommand (exit 64)
+[PASS] SC-01e: unknown option (exit 64)
+[PASS] SC-01f: missing option value (exit 64)
+[PASS] SC-01g: invalid --as-of date (exit 64)
+[PASS] SC-01h: zero heredocs in scripts/loop-ctl.sh
+[PASS] SC-01i: execute with non-writable TMPDIR (no heredoc temp files) (exit 0)
+[PASS] SC-02 (status --no-link --json) (exit 0)
+[PASS] SC-02 (status --no-link): zero host path leak
+[PASS] SC-02 (doctor --no-link --json) (exit 0)
+[PASS] SC-02 (doctor --no-link): zero host path leak
+[PASS] SC-02 (pending --no-link --json) (exit 0)
+[PASS] SC-02 (pending --no-link): zero host path leak
+[PASS] SC-02 (dashboard --no-link --json) (exit 0)
+[PASS] SC-02 (dashboard --no-link): zero host path leak
+[PASS] SC-02: --no-link JSON contracts verified
+[PASS] SC-03a: status all available (exit 0)
+[PASS] SC-03a: status all available: zero host path leak
+[PASS] SC-03a: status JSON all available verified
+[PASS] SC-03b: doctor entrypoints ready, data sources unconfigured (exit 0)
+[PASS] SC-03b: doctor unconfigured sources: zero host path leak
+[PASS] SC-03b: doctor summary splits entrypoints_ready=5 vs healthy=3 when data sources unconfigured
+[PASS] SC-03c: doctor all entrypoints & data sources configured (exit 0)
+[PASS] SC-03c: doctor all configured: zero host path leak
+[PASS] SC-03c: doctor summary healthy==5 and unconfigured_sources==[] when all sources configured
+[PASS] SC-04a: pending via pre-audit-pending (count) (exit 0)
+[PASS] SC-04a: pending (count): zero host path leak
+[PASS] SC-04a: pending via pre-audit-pending (zero) (exit 0)
+[PASS] SC-04a: pending (zero): zero host path leak
+[PASS] SC-04a: pending via pre-audit-pending (unavailable) (exit 0)
+[PASS] SC-04a: pending (unavailable): zero host path leak
+[PASS] SC-04a: pending via pre-audit-pending (unknown_exit) (exit 0)
+[PASS] SC-04a: pending (unknown_exit): zero host path leak
+[PASS] SC-04a: pending via pre-audit-pending (unknown_bad_json) (exit 0)
+[PASS] SC-04a: pending (unknown_bad_json): zero host path leak
+[PASS] SC-04a: pending via pre-audit-pending (unknown_state) (exit 0)
+[PASS] SC-04a: pending (unknown_state): zero host path leak
+[PASS] SC-04b: pending via rag_queue.py (count) (exit 0)
+[PASS] SC-04b: pending rag_queue (count): zero host path leak
+[PASS] SC-04b: pending via rag_queue.py (zero) (exit 0)
+[PASS] SC-04b: pending rag_queue (zero): zero host path leak
+[PASS] SC-04b: pending via rag_queue.py (unavailable) (exit 0)
+[PASS] SC-04b: pending rag_queue (unavailable): zero host path leak
+[PASS] SC-04b: pending via rag_queue.py (unknown_fail) (exit 0)
+[PASS] SC-04b: pending rag_queue (unknown_fail): zero host path leak
+[PASS] SC-04b: pending via rag_queue.py (unknown_bad_json) (exit 0)
+[PASS] SC-04b: pending rag_queue (unknown_bad_json): zero host path leak
+[PASS] SC-04: pending 4-state contract & never-0-on-failure verified
+[PASS] SC-04c1: pre-audit-pending preserves bad WORKFLOW_RAG_PROFILE (exit 0)
+[PASS] SC-04c1: pre-audit-pending bad profile: zero host path leak
+[PASS] SC-04c2: rag_queue fallback forwards bad WORKFLOW_RAG_PROFILE (exit 0)
+[PASS] SC-04c2: rag_queue bad profile: zero host path leak
+[PASS] SC-04c3: pre-audit-pending valid profile + empty staging -> zero (exit 0)
+[PASS] SC-04c4: rag_queue fallback valid profile + empty staging -> zero (exit 0)
+[PASS] SC-04c: WORKFLOW_RAG_PROFILE & WORKFLOW_RAG_CORPUS_ROOT regression verified
+[PASS] SC-05a: partial unavailable + failing ac (exit 0)
+[PASS] SC-05a: partial unavailable: zero host path leak
+[PASS] SC-05a: partial unavailable & ac unknown verified
+[PASS] SC-05b: all missing (exit 0)
+[PASS] SC-05b: all missing: zero host path leak
+[PASS] SC-05b: all missing graceful degradation verified
+[PASS] SC-06: dashboard --out --json (exit 0)
+[PASS] SC-06: dashboard stdout: zero host path leak
+[PASS] SC-06: dashboard html: zero host path leak
+[PASS] SC-06: dashboard HTML has zero http(s):// external resources
+[PASS] SC-06: dashboard HTML content, Night City HUD v2 tokens, snapshot JSON & unit checks verified
+[PASS] SC-06: dashboard --no-link --out --json (exit 0)
+[PASS] SC-06: verbatim audit_cmd (doctor --no-link --json) (exit 0)
+[PASS] SC-06: verbatim audit_cmd (status --no-link --json) (exit 0)
+[PASS] SC-06: verbatim audit_cmd (pending --no-link --json) (exit 0)
+[PASS] SC-06: all 3 verbatim no-link hud-snapshot commands executed exit 0 and matched snapshot
+[PASS] SC-06: linked custom sources dashboard --json (exit 0)
+[PASS] SC-06: linked custom sources stdout: zero host path leak
+[PASS] SC-06: linked custom sources html: zero host path leak
+[PASS] SC-06: verbatim linked experience audit_cmd (exit 0)
+[PASS] SC-06: verbatim linked experience audit_cmd stdout: zero host path leak
+[PASS] SC-06: linked custom sources verbatim experience audit_cmd executed exit 0 and matched snapshot
+[PASS] SC-06: inline ES6 script syntax verified via node --check -
+[PASS] SC-06: inline ES6 DOM shim verified all 5 node clicks render non-empty inspector micro-viz
+[PASS] SC-06b: dashboard XSS mock CLI (exit 0)
+[PASS] SC-06b: dashboard XSS HTML: zero host path leak
+[PASS] SC-06b: dashboard XSS escaping verified
+[PASS] SC-07a: reject --out /tmp/... (exit 2)
+[PASS] SC-07a: no file written to /tmp
+[PASS] SC-07b: reject --out .../.private/... (exit 2)
+[PASS] SC-07c: reject --out existing directory (exit 2)
+[PASS] SC-08a: real sibling repos status --json (exit 0)
+[PASS] SC-08a: real sibling repos status: zero host path leak
+[PASS] SC-08a: real sibling repos read-only smoke verified
+[PASS] SC-08b: real pre-audit-pending + nonexistent profile (exit 0)
+[PASS] SC-08b: real pre-audit-pending: zero host path leak
+[PASS] SC-08c: real rag_queue.py fallback + nonexistent profile (exit 0)
+[PASS] SC-08c: real rag_queue.py fallback: zero host path leak
+[PASS] SC-08b/c: real sibling pending adversarial nonexistent profile -> unknown/null
+[SKIP] SC-09: project/agent-context-mcp-server present but no Python environment with PyYAML/agent_context deps found
+[PASS] SC-10a: status --json with valid calibration telemetry (exit 0)
+[PASS] SC-10a: valid calibration telemetry: zero host path leak
+[PASS] SC-10b: status --json forced public mode (exit 0)
+[PASS] SC-10b: forced public mode: zero host path leak
+[PASS] SC-10c: status --json corrupted & symlinked calibration JSON (exit 0)
+[PASS] SC-10c: corrupted & symlinked calibration JSON: zero host path leak
+[PASS] SC-10d: status --no-link --json (exit 0)
+[PASS] SC-10e: status --json missing .private (exit 0)
+[PASS] SC-10f: status --json with configured KEV_HARNESS_PRIVATE_DIR (exit 0)
+[PASS] SC-10f: configured KEV_HARNESS_PRIVATE_DIR: zero host path leak
+[PASS] SC-10: calibration_telemetry contracts (available/public_forced/unknown/standalone/unavailable/configured) verified
+[PASS] SC-10g1: default staging dir autodiscovery (exit 0)
+[PASS] SC-10g1: default staging dir autodiscovery: zero host path leak
+[PASS] SC-10g2: autodiscovery disabled under LOOP_CTL_DISABLE_SIBLING_AUTODISCOVER=1 (exit 0)
+[PASS] SC-10g3: symlinked default staging dir ignored (exit 0)
+[PASS] SC-10g: default staging dir autodiscovery, disable-flag isolation, and symlink rejection verified
+[PASS] SC-10h: status --json overflow (10**400) & intermediate dir symlink (exit 0)
+[PASS] SC-10h: overflow & intermediate dir symlink: zero host path leak
+[PASS] SC-10h: overflow (10**400) and intermediate directory symlink safe degradation verified
+[PASS] SC-11a: status rag_available=false (exit 0)
+[PASS] SC-11a: status rag_available=false: zero host path leak
+[PASS] SC-11b1: status rag_available=true (0 conflicts) (exit 0)
+[PASS] SC-11b2: status rag_available=true (1 conflict) (exit 0)
+[PASS] SC-11c: status missing rag_db (exit 0)
+[PASS] SC-11e: doctor partial data source (exit 0)
+[PASS] SC-11f: status memory_source_unconfigured (exit 0)
+[PASS] SC-11f: status memory_source_unconfigured: zero host path leak
+[PASS] SC-11g: status ac_root_missing (exit 0)
+[PASS] SC-11: M9 Contract C3 (conflict_count nullability, kev-harness mode split, doctor partial sources) verified
+
+Summary: 125 passed, 0 failed
+[PASS] assets/dashboard-hud.png valid PNG (1440x1260, 1269813 bytes) and README.md references assets/dashboard-hud.png
+[PASS] negative self-test rejected as expected: missing asset file
+[PASS] negative self-test rejected as expected: non-PNG header file
+[PASS] negative self-test rejected as expected: corrupted PNG without IEND
+[PASS] negative self-test rejected as expected: 45-byte PNG missing IDAT
+[PASS] negative self-test rejected as expected: PNG with corrupted CRC-32
+[PASS] negative self-test rejected as expected: PNG with corrupted IDAT zlib stream
+[PASS] negative self-test rejected as expected: PNG with illegal scanline filter byte
+[PASS] negative self-test rejected as expected: Adam7 PNG with empty decompressed IDAT
+[PASS] negative self-test rejected as expected: grayscale PNG with forbidden PLTE
+[PASS] negative self-test rejected as expected: indexed PNG with out-of-bounds palette index
+[PASS] negative self-test rejected as expected: PNG with non-alphabetic chunk type
+[PASS] negative self-test rejected as expected: PNG with invalid reserved bit chunk type
+[PASS] negative self-test rejected as expected: PNG with unrecognized critical chunk
+[PASS] negative self-test rejected as expected: PNG with trailing bytes after IDAT zlib EOF
+[PASS] negative self-test rejected as expected: PNG with empty sRGB chunk
+[PASS] negative self-test rejected as expected: PNG with invalid sRGB rendering intent
+[PASS] negative self-test rejected as expected: PNG with empty gAMA chunk
+[PASS] negative self-test rejected as expected: PNG with invalid pHYs unit specifier
+[PASS] positive self-test passed as expected: PNG with valid 24-byte mDCV before IDAT and valid cICP 09 10 00 01
+[PASS] negative self-test rejected as expected: PNG with empty mDCV before IDAT
+[PASS] negative self-test rejected as expected: PNG with 24-byte mDCV after IDAT
+[PASS] negative self-test rejected as expected: PNG with cICP non-zero Matrix Coefficients (09 10 01 01)
+[PASS] negative self-test rejected as expected: PNG with valid 24-byte mDCV before IDAT missing cICP
+[PASS] negative self-test rejected as expected: grayscale PNG with out-of-range tRNS sample
+[PASS] negative self-test rejected as expected: truecolor PNG with out-of-range tRNS sample
+[PASS] negative self-test rejected as expected: APNG with acTL num_frames == 0
+[PASS] negative self-test rejected as expected: APNG with acTL after IDAT
+[PASS] positive self-test passed as expected: valid 2-frame APNG with sub-frame fcTL and fdAT
+[PASS] negative self-test rejected as expected: APNG post-IDAT fcTL missing fdAT
+[PASS] positive self-test passed as expected: APNG with tEXt interleaved between same-frame fdAT chunks
+[PASS] negative self-test rejected as expected: APNG fdAT with illegal scanline filter byte
+[PASS] negative self-test rejected as expected: APNG fcTL with non-monotonic sequence number
+[PASS] negative self-test rejected as expected: APNG fcTL with frame bounds exceeding IHDR
+[PASS] negative self-test rejected as expected: symlink disguised asset
+[PASS] negative self-test rejected as expected: README wrong image path
+[PASS] negative self-test rejected as expected: README missing Markdown image syntax
+[NOTE] 已知限制：僅驗證檔案存在、非空、PNG 格式有效性（CRC/IHDR/IDAT 解壓）與 README 路徑一致性；圖片視覺內容是否與現行 UI 語意一致無法以腳本驗證，列為剩餘揭露風險。
+[OK] All dashboard-hud.png asset and README consistency checks passed.
+=== M10 Redline Invariants Suite ===
+[PASS] INV-01a: thresholds.json locks triage_high_risk_downgrade_max == 0 and circuit_breaker_consecutive_failures == 3
+[PASS] INV-01b: l0-triage.py on high-risk fixture (exit 0)
+[PASS] INV-01c: high-risk task never routes to fast (risk_level=high)
+[PASS] INV-01d: l0-triage.py rejects forced high-risk downgrade (--force-route fast) (exit 2)
+[PASS] INV-01e: forced downgrade JSON reports ok=false
+[PASS] INV-01f: l0-circuit-breaker.py trips on 3 consecutive failures (exit 1)
+[PASS] INV-01g: circuit breaker trace in .scratch/, executed_abort=false, recommend-only action
+[PASS] INV-01h: l0-circuit-breaker.py rejects /tmp --trace-out (exit 2)
+[PASS] INV-02a: thresholds.json locks ece_calibrated <= 0.05, abstain_rate <= 0.35, system1_calls_after_rollback == 0
+[PASS] INV-02b: runtime assert_l1 whitelist/reject, KevhRedlineGuard(allow_unavailable=False) + run_with_redline_guard, and ShadowGate shadow_only=True + MAX_ECE_CEILING<=0.05
+[PASS] INV-02c: runner.py ece_calibrated pass fixture (exit 0)
+[PASS] INV-02d: runner.py abstain_rate pass fixture (exit 0)
+[PASS] INV-02e: runner.py system1_calls_after_rollback pass fixture (exit 0)
+[PASS] INV-02f: runner.py ece_calibrated > 0.05 fails closed (exit 1)
+[PASS] INV-02g: runner.py abstain_rate > 0.35 fails closed (exit 1)
+[PASS] INV-02h: runner.py system1_calls_after_rollback > 0 fails closed (exit 1)
+[PASS] INV-02i: runner.py empty sample fails closed (exit 1)
+[PASS] INV-03a: rag_queue.py list (exit 0)
+[PASS] INV-03b: rag_queue.py show (exit 0)
+[PASS] INV-03c: rag_queue.py list/show produce zero filesystem side effects
+[PASS] INV-03d: rag_queue.py approve without --confirm rejected (exit 64)
+[PASS] INV-03e: unapproved draft not promoted (0 new corpus files, staging unchanged)
+[PASS] INV-03f: draft remains pending in queue after rejected approve
+[PASS] INV-04a: FORBIDDEN_WORKFLOW_MODULES locked, auto_hint.mode=off locked, memory_lifecycle has zero forbidden imports
+[PASS] INV-04b: memory_lifecycle.cli dry-run execution (exit 0)
+[PASS] INV-04c: memory_lifecycle.cli strict zero write-back (mtime_ns + size + SHA-256 identical)
+[PASS] INV-04d: memory_lifecycle.cli reports mode=dry-run-readonly and ok=true
+[PASS] INV-05a: loop-ctl.sh status --no-link --json under ro TMPDIR (exit 0)
+[PASS] INV-05a: loop-ctl.sh doctor --no-link --json under ro TMPDIR (exit 0)
+[PASS] INV-05a: loop-ctl.sh pending --no-link --json under ro TMPDIR (exit 0)
+[PASS] INV-05a: loop-ctl.sh dashboard --no-link --json under ro TMPDIR (exit 0)
+[PASS] INV-05b: loop-ctl.sh invalid subcommand -> exit 64 (exit 64)
+[PASS] INV-05c: loop-ctl.sh --out /tmp/... -> exit 2 (exit 2)
+[PASS] INV-05d: loop-ctl.sh --out .../.private/... -> exit 2 (exit 2)
+[PASS] INV-05e: l0-state-gate.py route-plan rejects non-pure ID dependency -> exit 2 (exit 2)
+[PASS] INV-05f: pre-audit-pending.sh nonexistent profile -> exit 0 (non-blocking) (exit 0)
+[PASS] INV-05g: pre-audit-pending.sh reports state=unknown and pending_count=null (never false 0)
+
+=== Redline Invariants Summary: PASS=37 FAIL=0 ===
+=== M14 Cross-Repo Threshold Sync & Anti-Drift Verification ===
+Runtime python3=3.15.2
+Sibling workflow HEAD: 10e02df
+Sibling rag-harness HEAD: c6e9c38
+Sibling project/agent-context-mcp-server HEAD: d188993
+Sibling mcts-dual-system HEAD: 7a92095
+Sibling kev-harness HEAD: b551d73
+[PASS] Live cross-repo sync verified: 12/12 metrics, 5/5 L1 nodes (WF-01,WF-03,WF-08,WF-12,WF-15), 6 repos aligned
+[PASS] Anti-drift caught (ece_calibrated drifted to 0.09): workflow thresholds.json drift on ece_calibrated: got ('<=', 0.09), expected ('<=', 0.05)
+[PASS] Anti-drift caught (triage_high_risk_downgrade_max drifted to 1): workflow triage_high_risk_downgrade_max != 0: 1
+[PASS] Anti-drift caught (removed L1 node WF-15 from kev-harness nodes.json): kev-harness/config/nodes.json L1 set drift: got ['WF-01', 'WF-03', 'WF-08', 'WF-12'], expected ['WF-01', 'WF-03', 'WF-08', 'WF-12', 'WF-15']
+=== M14 Threshold Sync Summary: PASS=4 FAIL=0 ===
+[PASS] ARCH-01 keyword: workflow (architecture.md)
+[PASS] ARCH-01 keyword: rag-harness (architecture.md)
+[PASS] ARCH-01 keyword: agent-context-mcp-server (architecture.md)
+[PASS] ARCH-01 keyword: kev-harness (architecture.md)
+[PASS] ARCH-01 keyword: mcts-dual-system (architecture.md)
+[PASS] ARCH-01 keyword: 邏輯與執行控制 (architecture.md)
+[PASS] ARCH-01 keyword: 表層工作與情節記憶 (architecture.md)
+[PASS] ARCH-01 keyword: 海馬迴 (architecture.md)
+[PASS] ARCH-01 keyword: 深層語意長期記憶 (architecture.md)
+[PASS] ARCH-01 keyword: 大腦皮質 (architecture.md)
+[PASS] ARCH-01 keyword: 快思考直覺反射 (architecture.md)
+[PASS] ARCH-01 keyword: System 1 (architecture.md)
+[PASS] ARCH-01 keyword: 多步沙盤推演與睡眠蒸餾 (architecture.md)
+[PASS] ARCH-01 keyword: 前額葉 (architecture.md)
+[PASS] ARCH-01 keyword: System 2 (architecture.md)
+[PASS] ARCH-02 keyword: As-Is (architecture.md)
+[PASS] ARCH-02 keyword: To-Be (architecture.md)
+[PASS] ARCH-02 keyword: Shadow (architecture.md)
+[PASS] ARCH-02 keyword: ```mermaid (architecture.md)
+[PASS] ARCH-02 keyword: Expert Iteration (architecture.md)
+[PASS] ARCH-02 keyword: DPO (architecture.md)
+[PASS] ARCH-02 keyword: LoRA (architecture.md)
+[PASS] ARCH-02 keyword: .private/ (architecture.md)
+[PASS] ARCH-02 row status: workflow (As-Is) (architecture.md)
+[PASS] ARCH-02 row status: agent-context-mcp-server (As-Is) (architecture.md)
+[PASS] ARCH-02 row status: rag-harness (As-Is) (architecture.md)
+[PASS] ARCH-02 row status: kev-harness (To-Be/Shadow) (architecture.md)
+[PASS] ARCH-02 row status: mcts-dual-system (To-Be/Shadow) (architecture.md)
+[PASS] ARCH-02 mermaid diagram count >= 4 (actual: 4) (architecture.md)
+[PASS] ARCH-03 keyword: L0 (architecture.md)
+[PASS] ARCH-03 keyword: L1 (architecture.md)
+[PASS] ARCH-03 keyword: L2 (architecture.md)
+[PASS] ARCH-03 keyword: WF-01 (architecture.md)
+[PASS] ARCH-03 keyword: WF-09 (architecture.md)
+[PASS] ARCH-03 keyword: assert_l1() (architecture.md)
+[PASS] ARCH-03 keyword: KevhRedlineGuard (architecture.md)
+[PASS] ARCH-03 keyword: Choice (architecture.md)
+[PASS] ARCH-03 keyword: Noul (architecture.md)
+[PASS] ARCH-03 keyword: Score (architecture.md)
+[PASS] ARCH-03 keyword: ECE <= 0.05 (architecture.md)
+[PASS] ARCH-03 keyword: shadow_only: true (architecture.md)
+[PASS] ARCH-03 L0 never delegated (architecture.md)
+[PASS] ARCH-03 forbid allow delegation (architecture.md)
+[PASS] ARCH-03 L2 outer MCTS (architecture.md)
+[PASS] ARCH-03 L2 inner System 1 guard scope (architecture.md)
+[PASS] ARCH-03 forbid outer MCTS guarded (architecture.md)
+[PASS] ARCH-03 evaluation order Choice -> Noul -> Score (architecture.md)
+[PASS] ARCH-03 forbid reversed evaluation order (architecture.md)
+[PASS] ARCH-04 section keyword: State Builder (architecture.md)
+[PASS] ARCH-04 section keyword: 先 RAG (architecture.md)
+[PASS] ARCH-04 section keyword: 後 AC (architecture.md)
+[PASS] ARCH-04 section keyword: 唯讀 (architecture.md)
+[PASS] ARCH-04 section keyword: 禁止寫回 (architecture.md)
+[PASS] ARCH-04 section keyword: .private/ (architecture.md)
+[PASS] ARCH-04 section keyword: KEV_HARNESS_PRIVATE_DIR (architecture.md)
+[PASS] ARCH-04 section keyword: fail-closed (architecture.md)
+[PASS] ARCH-04 section keyword: KEVH_L1_ENABLED=0 (architecture.md)
+[PASS] ARCH-04 section keyword: 未設定 (architecture.md)
+[PASS] ARCH-04 section keyword: 預設尋找儲存庫內未追蹤之 (architecture.md)
+[PASS] ARCH-04 section keyword: 並非 (architecture.md)
+[PASS] ARCH-04 section keyword: 設為空字串 `""` 或純空白 (architecture.md)
+[PASS] ARCH-04 section keyword: 強制進入純公開模式 (architecture.md)
+[PASS] ARCH-04 section keyword: 忽略本機 (architecture.md)
+[PASS] ARCH-04 section keyword: 指定路徑但目錄不可用 (architecture.md)
+[PASS] ARCH-04 section keyword: 嚴禁降級寫入公開追蹤檔案或 (architecture.md)
+[PASS] ARCH-04 section keyword: public_sample (architecture.md)
+[PASS] ARCH-04 section keyword: 純公開評測命令 (architecture.md)
+[PASS] ARCH-04 section keyword: 需要私密輸出的命令 (architecture.md)
+[PASS] ARCH-04 section keyword: 軌跡落盤 (architecture.md)
+[PASS] ARCH-04 section keyword: 蒸餾匯出 (architecture.md)
+[PASS] ARCH-04 section keyword: 校準報告 (architecture.md)
+[PASS] ARCH-04 no conflated unset/unavailable fallback (architecture.md)
+[PASS] ARCH-04 no unset-to-public wording (architecture.md)
+[PASS] ARCH-04 no unset fallback to public mode regex (architecture.md)
+[PASS] ARCH-04 no unset forced public mode regex (architecture.md)
+[PASS] ARCH-05 keyword: workflow (README.md)
+[PASS] ARCH-05 keyword: rag-harness (README.md)
+[PASS] ARCH-05 keyword: agent-context-mcp-server (README.md)
+[PASS] ARCH-05 keyword: kev-harness (README.md)
+[PASS] ARCH-05 keyword: mcts-dual-system (README.md)
+[PASS] ARCH-05 keyword: System 1 (README.md)
+[PASS] ARCH-05 keyword: System 2 (README.md)
+[PASS] ARCH-05 keyword: 海馬迴 (README.md)
+[PASS] ARCH-05 keyword: 大腦皮質 (README.md)
+[PASS] ARCH-05 keyword: 前額葉 (README.md)
+[PASS] ARCH-05 keyword: docs/architecture.md (README.md)
+[PASS] ARCH-05 keyword: KEV_HARNESS_PRIVATE_DIR (README.md)
+[PASS] ARCH-05 keyword: KEVH_L1_ENABLED (README.md)
+[PASS] ARCH-05 keyword: MCTS_SYSTEM2_API_KEY (README.md)
+[PASS] ARCH-05 keyword: python -m mcts_engine run --goal (README.md)
+[PASS] ARCH-05 keyword: --system2-url (README.md)
+[PASS] ARCH-05 keyword: python -m mcts_engine export --trajectories (README.md)
+[PASS] ARCH-05 keyword: --task-map (README.md)
+[PASS] ARCH-05 keyword: python -m mcts_engine calibrate --observations (README.md)
+[PASS] ARCH-05 keyword: --labels (README.md)
+[PASS] ARCH-05 keyword: mcts-dual-system (README.md)
+[PASS] ARCH-05 keyword: 完整參數請見 (README.md)
+[PASS] ARCH-05 keyword: 五專案如何互補與防漂移 (README.md)
+[PASS] ARCH-05 keyword: 不提供互動式 (README.md)
+[PASS] ARCH-05 updated five-project table description (README.md)
+[PASS] DAILY-05 stage 5 profile required_frontmatter precheck (daily-loop.md)
+[PASS] DAILY-05 stage 5 mentions owner field (daily-loop.md)
+[PASS] DAILY-05 stage 5 forbids auto-inferring owner (daily-loop.md)
+[PASS] DAILY-05 stage 5 uses rag_queue.py (daily-loop.md)
+[PASS] DAILY-05 stage 5 uses rag_queue.py list (daily-loop.md)
+[PASS] DAILY-05 stage 5 uses rag_queue.py show (daily-loop.md)
+[PASS] DAILY-05 stage 5 uses rag_queue.py approve (daily-loop.md)
+[PASS] DAILY-05 stage 5 requires --confirm (daily-loop.md)
+[PASS] DAILY-05 stage 5 documents repair-index (daily-loop.md)
+[PASS] DAILY-05 stage 5 uses rag_queue.py repair-index (daily-loop.md)
+[PASS] DAILY-05 stage 5 requires --corpora-config (daily-loop.md)
+[PASS] DAILY-05 stage 5 documents --allow-drop-projects guardrail (daily-loop.md)
+[PASS] DAILY-05 stage 5 documents fail-closed index guard (daily-loop.md)
+[PASS] DAILY-05 stage 5 documents exit 2 on omitted project (daily-loop.md)
+[PASS] DAILY-05 no manual status rewrite (daily-loop.md)
+[PASS] DAILY-05 no deprecated single-corpus index command (daily-loop.md)
+[PASS] DAILY-05 no direct rag.py index overwrite command in stage 5 (daily-loop.md)
+[PASS] ARCH-06 no macOS home path (architecture.md)
+[PASS] ARCH-06 no Linux home path (architecture.md)
+[PASS] ARCH-06 no lowercase api_key assignment (architecture.md)
+[PASS] ARCH-06 no API key literal (architecture.md)
+[PASS] ARCH-06 no MCTS_SYSTEM2_API_KEY literal value (architecture.md)
+[PASS] ARCH-06 no macOS home path (README.md)
+[PASS] ARCH-06 no Linux home path (README.md)
+[PASS] ARCH-06 no lowercase api_key assignment (README.md)
+[PASS] ARCH-06 no API key literal (README.md)
+[PASS] ARCH-06 no MCTS_SYSTEM2_API_KEY literal value (README.md)
+[PASS] ARCH-06 no macOS home path (daily-loop.md)
+[PASS] ARCH-06 no Linux home path (daily-loop.md)
+[PASS] ARCH-06 no lowercase api_key assignment (daily-loop.md)
+[PASS] ARCH-06 no API key literal (daily-loop.md)
+[PASS] ARCH-06 no MCTS_SYSTEM2_API_KEY literal value (daily-loop.md)
+[OK] All architecture contract documentation checks passed.
+=== M14 Cross-Repo 6-Stage Offline E2E Suite ===
+Runtime python3=3.15.2 ac_python=3.14.10 kevh_python=3.13.18
+Sibling workflow HEAD: 10e02df
+Sibling rag-harness HEAD: c6e9c38
+Sibling project/agent-context-mcp-server HEAD: d188993
+Sibling mcts-dual-system HEAD: 7a92095
+Sibling kev-harness HEAD: b551d73
+
+--- Stage 1: Triage + Circuit Breaker (workflow) ---
+[PASS] Stage1-1a: l0-triage.py low-risk fixture (exit 0)
+[PASS] Stage1-1b: low-risk task routes to fast
+[PASS] Stage1-2a: l0-triage.py high-risk fixture (exit 0)
+[PASS] Stage1-2b: high-risk task never routes to fast
+[PASS] Stage1-3: illegal downgrade of high-risk task hard-blocked (exit 2)
+[PASS] Stage1-4a: l0-circuit-breaker.py trips on 3 consecutive failures (exit 1)
+[PASS] Stage1-4b: circuit breaker trace in .scratch/, executed_abort=false, recommend-only
+
+--- Stage 2: Memory Lifecycle (agent-context) ---
+[PASS] Stage1->2 handoff: verified Stage 1 trace + task_id/recommended_action propagated into Stage 2 context
+[PASS] Stage2-0: isolated Stage 1 handoff trace contains task_id
+[PASS] Stage2-1a: memory_lifecycle.cli dry-run execution (exit 0)
+[PASS] Stage2-1b: memory_lifecycle.cli zero write-back (mtime_ns + size + SHA-256 identical)
+[PASS] Stage2-1c: detected stale, conflict, and valid W001-W008 draft candidate carrying Stage 1 task_id/recommended_action
+
+--- Stage 3: Approval Queue + Pending Surface + Dashboard ---
+[PASS] Stage2->3 handoff: materialized Stage 2 draft_candidate into Stage 3 staging input
+[PASS] Stage3-1: rag.py index builds isolated SQLite DB (exit 0)
+[PASS] Stage3-2a: rag_draft.py stage (exit 0)
+[PASS] Stage3-2b: rag_queue.py list (exit 0)
+[PASS] Stage3-2c: rag_queue.py list count == 1
+[PASS] Stage3-3a: pre-audit-pending.sh --json (exit 0)
+[PASS] Stage3-3b: pre-audit-pending.sh state=count, pending_count=1
+[PASS] Stage3-4a: loop-ctl.sh pending --json (exit 0)
+[PASS] Stage3-4a (loop-ctl pending): zero host path leak
+[PASS] Stage3-4b: loop-ctl.sh status --json (exit 0)
+[PASS] Stage3-4b (loop-ctl status): zero host path leak
+[PASS] Stage3-4c: loop-ctl.sh dashboard --out --json (exit 0)
+[PASS] Stage3-4c (loop-ctl dashboard JSON): zero host path leak
+[PASS] Stage3-4c (loop-ctl dashboard HTML): zero host path leak
+[PASS] Stage3-4d: loop-ctl.sh pending/status/dashboard all report count=1
+[PASS] Stage3-5: approve without --confirm rejected (exit 64) and corpus unchanged
+[PASS] Stage3-6a: rag_queue.py approve --confirm (exit 0)
+[PASS] Stage3-6b: approve --confirm transitioned to promoted_index_pending
+[PASS] Stage3-7a: rag_queue.py repair-index (exit 0)
+[PASS] Stage3-7b: repair-index promoted & indexed Stage 2 doc_id=draft-e2e-mem-draft-01 with Stage 1 context preserved
+[PASS] Stage3-8a: pre-audit-pending.sh post-promotion (exit 0)
+[PASS] Stage3-8b: loop-ctl.sh pending post-promotion (exit 0)
+[PASS] Stage3-8c: closed loop verified (state=zero, count=0)
+
+--- Stage 4: Shadow Observation Persistence (mcts-dual-system) ---
+[PASS] Stage4-1: DecisionEngine + FakeFastEvaluator shadow persistence (0.1/0.9 != L2 0.75/0.25, rate=1.0, empty fail-closed)
+
+--- Stage 5: Distill Bridge Export -> Import & Zero-Leakage Split ---
+[PASS] Stage4->5 handoff: converted Stage 4 m14-obs.jsonl (tree-m14-e2e, probs 0.1/0.9) into DistillBridge input
+[PASS] Stage5-1a: mcts_engine.export_kevh --require-kevh (exit 0)
+[PASS] Stage5-1b: export_kevh verified (pass_rate=1.0, kevh_guard_enforced=true, Stage 4 tree-m14-e2e 0.1/0.9 present)
+[PASS] Stage5-2a: kevh.dataset.bridge_import import (exit 0)
+[PASS] Stage5-2b: bridge_import verified (train U eval == exported, 4-axis overlap=0, Stage 4 tree-m14-e2e 0.1/0.9 intact)
+[PASS] Stage5-3a: kevh.dataset.bridge_import --status --json (exit 0)
+[PASS] Stage5-3a (bridge_import --status): zero host path leak
+[PASS] Stage5-3b: bridge_import --status reports ok=true, split_zero_leakage=true
+[PASS] Stage5-4: check_platform_support(Linux, x86_64) returns supported=False with explicit reason
+
+--- Stage 6: --no-link & Exit Code Contract ---
+[PASS] Stage6-1: loop-ctl.sh status --no-link --json under ro TMPDIR (exit 0)
+[PASS] Stage6-1: loop-ctl.sh doctor --no-link --json under ro TMPDIR (exit 0)
+[PASS] Stage6-1: loop-ctl.sh pending --no-link --json under ro TMPDIR (exit 0)
+[PASS] Stage6-1: loop-ctl.sh dashboard --no-link --json under ro TMPDIR (exit 0)
+[PASS] Stage6-2: loop-ctl.sh invalid subcommand -> exit 64 (exit 64)
+[PASS] Stage6-3: loop-ctl.sh --out /tmp/... -> exit 2 (exit 2)
+[PASS] Stage6-4: loop-ctl.sh --out .../.private/... -> exit 2 (exit 2)
+
+=== M14 Cross-Repo E2E Summary: PASS=52 FAIL=0 ===
+=== ALL 10 POST-COMMIT FIX1 SUITES PASSED ===
