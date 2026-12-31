@@ -1,0 +1,59 @@
+## 1. 審查範圍與依據
+
+發現 **1 項阻塞：安裝會覆蓋外來的 Pi router 符號連結，違反切片契約**。
+
+已讀完指定的 `request.md`、`milestones.md`、`audit-checklist.md`、`slice-m7.md` 與 `review-pack-m7.md`，並核對程式差異、共用函式及測試斷言。
+
+- 工作目錄：`/Users/eason/playground/rag-harness-pi-m7`
+- 基準 SHA：`c6e9c385b454348c1531a6402c0318f7e892ebfc`
+- 受審 SHA：`9f703582dba79dad7c0d91cdc4bd0cb09eb6dae7`
+- 分支符合審查包，工作樹狀態無變更；差異僅涉及允許的三個檔案。
+- 以下相對路徑均以工作目錄為基準。全程未修改檔案或執行 git 寫入。
+
+## 2. 驗收標準逐項核對
+
+本輪僅核對 AC-3；AC-1、AC-2、AC-4 屬其他里程碑。
+
+| 核對項目 | 證據與判定 |
+|---|---|
+| Pi router 建立與冪等性 | `setup/install.sh:1385、1438` 已接入建立流程；`setup/rag-lib/tests/test_pi_router.sh:111–144` 檢查三種連結目標及重裝後設定雜湊。靜態符合，未獨立執行。 |
+| DB 碰撞拒絕 | `setup/install.sh:194、1115、1234、1401、1426` 涵蓋 Pi 路徑及各入口；測試 `test_pi_router.sh:146–177、344–366` 核對退出碼、診斷與副作用。靜態符合，未獨立執行。 |
+| 不覆蓋外來連結 | **不符合**，詳見問題 B1。 |
+| 卸載只移除本工具連結 | `setup/install.sh:299–305、1478` 檢查解析後的目標；測試 `test_pi_router.sh:213–277` 核對外來、失效連結、一般檔案及鄰近資料保留。靜態符合，未獨立執行。 |
+| Pi MCP 設定偵測 | `setup/install.sh:753–770` 讀取 `mcpServers`；測試 `test_pi_router.sh:279–366` 涵蓋兩種 DB 參數、損壞 JSON 與碰撞。靜態符合，未獨立執行。 |
+| 測試註冊及既有回歸 | `setup/rag-lib/tests/run_rag_all.sh:71–79` 保留既有安裝測試並註冊新測試；既有測試未被修改。完整結果僅有審查包的宿主回報。 |
+
+本次獨立實測：
+
+- `/bin/bash -n setup/install.sh`：exit 0。
+- `/bin/bash -n setup/rag-lib/tests/run_rag_all.sh`：exit 0。
+- `/bin/bash -n setup/rag-lib/tests/test_pi_router.sh`：exit 0。執行環境為 Bash 3.2.57。
+- `python3 -B setup/rag-lib/tests/audit_hygiene.py --root .`：exit 0，檢查 122 個檔案。
+- `git diff --check c6e9c385b454348c1531a6402c0318f7e892ebfc 9f703582dba79dad7c0d91cdc4bd0cb09eb6dae7`：exit 0。
+
+另已唯讀查詢 approved RAG 裁示；`aal-004` 來源驗證通過，未回報雜湊不符。AC 引用查驗回傳 `NO_CITATIONS`，不代表已驗證所有本機記憶。
+
+## 3. 問題清單
+
+**[阻塞] B1：安裝覆蓋非本工具建立的 Pi router 連結。**
+
+- **契約**：`/Users/eason/playground/ai-agent-loop-records/pi-agent-support/slice-m7.md:69` 明定「不覆蓋非本工具建立之連結」。
+- **觸發條件**：Pi router 路徑已有指向其他目錄或不存在目標的符號連結，再執行安裝。
+- **程式證據**：`setup/install.sh:1399` 呼叫的 `check_link_target` 僅拒絕非符號連結（`:103–109`）；隨後 `:1438` 呼叫 `link_router`，該函式同樣只排除非符號連結（`:219–221`），最後在 `:237` 執行 `os.replace(tmp_link, dest)`，替換原連結。
+- **對抗查證**：卸載確實有目標歸屬檢查（`:299–305`），但安裝沒有使用它。共用函式雖是既有程式，本次新增的 Pi 呼叫仍須滿足明定契約。
+- **測試缺口**：`test_pi_router.sh:179–211` 只測安裝時的一般檔案、目錄與祖先衝突；外來及失效連結測試位於卸載案例（`:243–276`），無法攔截此問題。
+- **判定**：屬第一層「規格未達」，無須套用第二層重大三條件。應在安裝前拒絕外來及失效連結，並新增保留原連結及避免部分安裝的測試。
+
+[建議]：無。
+
+[領域提醒]：無新增項目。
+
+## 4. 未驗證項目與原因
+
+- 未執行 `bash setup/rag-lib/tests/test_pi_router.sh`：腳本會建立及刪除測試檔案（`:12–19`），不符合本次嚴格唯讀限制。
+- 未執行 `bash setup/rag-lib/tests/run_rag_all.sh`：包含索引寫入及暫存目錄刪建（`:27–43`）。審查包 `review-pack-m7.md:17–18` 的全部通過結果屬宿主回報，本次未獨立重現，也未取得原始完整執行紀錄。
+- 未進行實際覆蓋連結的重現或變異測試；B1 依明確契約及完整呼叫路徑判定。
+- 未驗證 Linux 執行結果。真實 Pi CLI 與線上模型已明列非目標，不列阻塞。
+- git 查詢期間出現系統快取寫入遭沙盒拒絕的警告；指令仍回傳 exit 0 並取得 SHA、分支及狀態。
+
+審計結論：需修正

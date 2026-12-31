@@ -1,0 +1,67 @@
+## 1. 審查範圍與依據
+
+本輪發現 **1 項規劃阻塞：AC-2 明定的 rollback（失敗復原）未分配至里程碑與驗收案例**。R2 的預取參數問題已補上契約與真實解析器測試要求。
+
+已全文讀完 request.md（38 行）、milestones.md（402 行）、audit-checklist.md（48 行）、review-pack.md（14 行）與前輪報告（65 行），並查閱現有 CLI 解析器、dispatch、installer 復原邏輯及測試入口。
+
+以下路徑均相對於 `/Users/eason/playground/`。本輪僅審規劃與架構；未修改任何檔案、未執行 git 寫入。
+
+## 2. 驗收標準逐項核對
+
+| 項目 | 規劃核對結果與證據 |
+|---|---|
+| AC-1：workflow 適配 | M1–M4 涵蓋模型設定、白名單、雙隔離、MCP 降級、安裝卸載及測試登錄。依據：`ai-agent-loop-records/pi-agent-support/request.md:23`；`ai-agent-loop-records/pi-agent-support/milestones.md:83`、`:112`、`:153`、`:186`。互動安裝案例仍建議明列，見 S1。 |
+| AC-2：agent-context 適配 | M5–M7 涵蓋 registry、MCP、extension 安裝與卸載；**未明列 Pi extension 失敗復原契約與驗收**。依據：`ai-agent-loop-records/pi-agent-support/request.md:24`；`ai-agent-loop-records/pi-agent-support/milestones.md:219`、`:248`、`:280`。見 B1。 |
+| AC-3：rag-harness 適配 | M8–M9 涵蓋連結、碰撞、MCP 偵測、自有檔案保護及完整測試入口。依據：`ai-agent-loop-records/pi-agent-support/milestones.md:300`、`:304`、`:305`、`:325`、`:327`。 |
+| AC-4：文件與契約 | M10 指定四份文件、三個測試入口，並依賴前三軌完成。依據：`ai-agent-loop-records/pi-agent-support/milestones.md:344`、`:346`、`:351`、`:365`。 |
+| R2-B1：預取參數 | 已補 Auditor／Reviewer 使用 `--report`，並要求真實解析器契約測試。與現有介面一致：`project/agent-context-mcp-server/src/agent_context/workflow_adapter/entry.py:107`、`:113`；`rag-harness/setup/rag-lib/teamwork/tw_adapter.py:266`。修訂依據：`ai-agent-loop-records/pi-agent-support/milestones.md:74`、`:131`。 |
+| R2-S1：MCP 停用優先序 | 明確停用優先於 adapter 檔案存在；fixture 保留檔案、僅切換停用設定。依據：`ai-agent-loop-records/pi-agent-support/milestones.md:71`、`:129`。 |
+| R2-D1：事件行為未驗證揭露 | M6 要求實際載入 extension，驗證非阻塞與唯讀跳過；缺環境時明列未驗證。依據：`ai-agent-loop-records/pi-agent-support/milestones.md:255`、`:257`、`:402`。 |
+| 邊界與高風險切片 | 跨 repo 平行、軌內串行；卸載獨立為 M4／M7／M9。共用檔案修改順序已有規定。依據：`ai-agent-loop-records/pi-agent-support/milestones.md:374`、`:379`。審查包「非重疊」措辭仍不精確，見 S3。 |
+| 非目標與安全限制 | 保留禁止線上 API、真實 Pi 安裝及既有安全護欄；未據此列阻塞。依據：`ai-agent-loop-records/pi-agent-support/request.md:12`、`:20`；`ai-agent-loop-records/pi-agent-support/milestones.md:59`。 |
+
+文件結構檢查均通過：
+
+- 實測：`/bin/bash workflow/teamwork-workflow/skill/scripts/check-artifacts.sh request ai-agent-loop-records/pi-agent-support/request.md` exit 0。
+- 實測：`/bin/bash workflow/teamwork-workflow/skill/scripts/check-artifacts.sh milestones ai-agent-loop-records/pi-agent-support/milestones.md` exit 0。
+- 實測：`/bin/bash workflow/teamwork-workflow/skill/scripts/check-artifacts.sh review-pack ai-agent-loop-records/pi-agent-support/review-pack.md` exit 0。
+
+上述結果僅證明文件結構有效，不代表功能驗收通過。
+
+## 3. 問題清單
+
+**[阻塞] B1：AC-2 的 Pi extension 失敗復原缺少規劃與驗收**
+
+- **需求證據：**`/Users/eason/playground/ai-agent-loop-records/pi-agent-support/request.md:24` 明確要求 rollback。
+- **規劃證據：**`/Users/eason/playground/ai-agent-loop-records/pi-agent-support/milestones.md:248` 至 `:258` 規定產生、安裝與執行 extension；`:280` 至 `:285` 規定卸載與保留檔案，但未安排安裝失敗後恢復 extension 的行為或案例。冪等與正常卸載不能替代失敗復原。
+- **對抗查證：**現有 MCP 設定可依 registry 納入快照，見 `/Users/eason/playground/project/agent-context-mcp-server/install.sh:1896`；但 hooks 快照僅處理 Claude settings，見同檔 `:1909`。Hooks 出錯仍會呼叫復原程序，見同檔 `:2696`，因此不能只因已有共用 rollback 就推定新增 extension 自動受保護。
+- **雙層判定：**屬第一層「明列 AC 的規劃覆蓋缺漏」，不是以尚未實作判定失敗；不另宣稱已證明符合第二層重大三條件。
+- **必要修正：**於 M6 明列 extension 納入交易快照與復原，安排離線失敗注入案例：新建後失敗須移除、更新後失敗須恢復原內容、使用者自有檔案保持完整。同步指定測試檔案邊界及驗收命令。
+
+**[建議] S1：明列互動安裝與既有旗標的驗收案例**
+
+`request.md:23` 明列互動與非互動安裝；目前 `milestones.md:159`、`:164` 主要描述旗標及 installer 測試，未逐項列出互動輸入、`--link`／`--no-link`。建議補成明確案例，避免僅依「既有測試不得退化」推定覆蓋。
+
+**[建議] S2：補齊預取輸入來源與 swarm 映射**
+
+`milestones.md:76` 已修正 `--report`，但未說明預取時使用哪份既存報告；`:75` 也未指定 swarm 應映射為哪個 CLI 角色。現有 AC 解析器僅對 Explorer／Planner 定義 `--text`，見 `entry.py:107`。建議明列映射、報告來源及無可用報告時的行為。M2 已要求真實解析器測試，故不列為已證實無法攔截的阻塞。
+
+**[建議] S3：修正審查包「10 個非重疊里程碑」**
+
+`review-pack.md:12` 與 `milestones.md:379` 不完全一致：`run-all.sh`、`installer-steps.sh` 等檔案會跨里程碑修改。宜改為「平行軌隔離，軌內重疊檔案依序修改」。
+
+**[領域提醒] D1：Node harness 的保證範圍**
+
+Node harness 能驗證產生檔的事件處理與程序啟動行為，仍不能單獨證明 Pi 真實載入器、MCP 插件及 pi-subagents 的整體相容性。依需求非目標，本輪不據此阻塞；後續報告須保留此限制。
+
+## 4. 未驗證項目與原因
+
+- **四倉功能測試、lint、完整回歸：未執行。**本輪是 Plan Audit，且相關測試可能寫入暫存或安裝產物；未將它們記為通過或失敗。
+- **Pi 旗標、settings.json 結構與 extension API：未獨立查證官方文件或執行。**規劃已列待驗證假設與施工查證要求，見 `milestones.md:29`、`:249`、`:385`。
+- **本機記憶索引：未取得內容。**`search_context` 回傳 `interactive approval is unavailable in exec mode`；未引用索引內容。
+- **RAG：完成有限查證。**取得 approved 的 AAL-004；`rag_verify` 回傳 `ok: true`、`has_violation: false`。未查遍所有裁示，也未執行完整索引時效檢查。
+- **工作樹、歷史 stash、提交身分：未查驗。**本輪不審實作 diff，不宣稱具備合併資格。
+
+結論：R2 主要修正已有規劃依據；須先補齊 AC-2 的 extension 失敗復原契約與自動化驗收安排。
+
+審計結論：需修正

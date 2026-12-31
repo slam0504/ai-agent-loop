@@ -1,0 +1,63 @@
+## 1. 審查範圍與依據
+
+本輪發現 **1 項阻塞：新增預取暫存檔的位置違反切片 C8**。其餘已查證項目未發現阻塞，但完整測試套件未於本輪重跑。
+
+已讀完 `request.md`、`milestones.md`、`audit-checklist.md`、`slice-m2.md`、`review-pack-m2.md` 全文，並核對新增程式、測試、六份 fixture、既有測試差異與真實 CLI parser。
+
+- 工作目錄：`/Users/eason/playground/workflow-pi-m2`
+- 分支：`feat/pi-agent-support-m2`
+- 基準 SHA：`d5d7f410305fcabd04f2123925e23d9097a335e9`
+- 受審 SHA：`a397c0d7f18c72996c05a69ed155912b3e704908`
+- HEAD 與審查包相符；審查前後工作樹皆乾淨，12 個變更檔案均在 M2 允許範圍內。
+- 本次未修改檔案、未執行 git 寫入。範圍僅涵蓋 AC-1 的 M2 切片，不代表完整 AC-1 或其他里程碑通過。
+
+以下相對路徑均以目標工作目錄為根目錄。
+
+## 2. 驗收標準逐項核對
+
+| 核對項目 | 結果與證據 |
+|---|---|
+| 嚴格唯讀白名單 | 已實作必要旗標、工具集合、重複／未知／續接旗標及模型驗證：`lib/wf-dispatch.sh:109–236`。本次以原文函式執行 11 項不寫檔檢查，全部符合預期，驗證程序 exit 0。 |
+| 模型參數與設定還原 | 模型組裝及驗證見 `lib/wf-dispatch.sh:1242–1288`；`roles.conf` 還原案例見 `tests/test-pi-dispatch.sh:177–201`。後者本輪僅讀檔核對，未重跑。 |
+| 雙隔離模式 | 外部 CLI 與 host 子任務分流見 `lib/wf-dispatch.sh:1054–1075`；Pi 提示與 exit 5 見 `:1140–1145`。mock 執行與隔離測試見 `tests/test-pi-dispatch.sh:162–220`，本輪未重跑。 |
+| MCP 五段判定 | 覆寫、設定檔檢查、明確停用優先與預設降級見 `lib/workflow-common.sh:1498–1661`；fixture 案例見 `tests/test-pi-dispatch.sh:225–273`。本次實測覆寫 0／1 均正確，驗證程序 exit 0。 |
+| 預取角色與參數 | 映射及 argv 組裝見 `lib/workflow-common.sh:1664–1683`、`:1740–1824`。本次對兩個真實 parser 驗證五種角色，共 10 項正向案例通過；4 項錯誤參數均回傳 exit 64／`USAGE_ERROR`，驗證程序 exit 0。 |
+| 預取注入與失敗降級 | 注入見 `lib/wf-dispatch.sh:1326–1346`；警告與結果區塊見 `lib/workflow-common.sh:1898–2039`。本次直接驗證執行器成功、exit 17、逾時 exit 124，驗證程序 exit 0；完整 prompt 注入未重跑。 |
+| 既有行為與測試完整性 | 差異顯示既有 validator 分支未改寫；RAG／AC 測試僅追加案例並調整預期總數，未刪除或略過既有斷言。新增測試核對實際 argv、prompt、呼叫紀錄與錯誤結果，見 `tests/test-pi-dispatch.sh:323–432`；總數檢查見 `tests/helpers.sh:190–217`。未發現以 mock 取代核心受測邏輯，但本輪未進行變異測試。 |
+| 共用規範 | Bash 3.2 語法與 shellcheck 通過；暫存位置不符合 C8，詳見阻塞項。 |
+
+本次另有下列實測：
+
+- `shellcheck -S warning lib/wf-dispatch.sh lib/workflow-common.sh tests/test-pi-dispatch.sh tests/test-pi-prefetch-contract.sh tests/test-rag-dispatch.sh tests/test-ac-dispatch.sh`：exit 0。
+- 逐檔執行 `/bin/bash -n "$p"`，涵蓋上述六檔：exit 0；本機 Bash 為 3.2.57。
+- `/bin/bash workflow-qa/check-agent-neutrality.sh`：exit 0，12 targets checked、1 exempted。
+- `git diff --check d5d7f41 HEAD`：exit 0。
+- 透過唯讀 `rag_query` 反查生效裁示 `aal-004`，再以 `rag_verify` 核對：`verified`、`has_violation=false`，未出現來源雜湊不符。
+- RAG／AC auditor 讀取切片均 exit 0，但引用清單為空；這只能證明此次輸入沒有可核對引用，不能當成所有來源皆已驗證。
+
+## 3. 問題清單
+
+**[阻塞] 新增預取函式使用系統暫存位置，違反明定規格。**
+
+- 規格：`/Users/eason/playground/ai-agent-loop-records/pi-agent-support/slice-m2.md:73` 明訂暫存目錄一律使用 `./.scratch/<任務名>/`。
+- 實作：[lib/workflow-common.sh:1945](/Users/eason/playground/workflow-pi-m2/lib/workflow-common.sh:1945)、`:1949`、`:2016`、`:2020` 均使用 `${TMPDIR:-/tmp}` 建立預取輸出與錯誤暫存檔。
+- 對抗查證：這些是 M2 新增的正式預取程式碼，不是既有測試框架的暫存機制；函式也未將暫存根目錄限制於工作目錄內。
+- 判定：屬第一層「規格未達」，不需再套用第二層重大三條件。應改用符合 C8 的位置並補驗證。
+
+**[建議] RAG 預取的 Python 子程序補上停用 bytecode 寫入的設定。**
+
+`lib/workflow-common.sh:1762`、`:1770` 組出的 RAG 命令未帶 `-B`；AC 命令在 `:1801`、`:1808` 已有。外層 Python 的 `-B` 不會自動傳給子程序，首次匯入時可能產生 `__pycache__`。本輪未執行會寫檔的重現，因此不宣稱已觀察到寫入。
+
+**[領域提醒] 真實 Pi 相容性仍須保留為未驗證假設。**
+
+規劃已揭露 `settings.json` schema、實際 CLI 旗標與 `pi-subagents` 行為尚未確認（`milestones.md:335–344`）。依已決策範圍，本輪不將這些事項列為阻塞；fixture 與 mock 通過也不能改寫成真實 Pi 已驗證。
+
+## 4. 未驗證項目與原因
+
+- **四支完整驗收測試未重跑**：`test-pi-dispatch.sh`、`test-pi-prefetch-contract.sh`、`test-rag-dispatch.sh`、`test-ac-dispatch.sh` 均呼叫 `wf_test_init_home`；該函式在 `tests/helpers.sh:17–21` 建立暫存目錄及假 HOME，與本次嚴格唯讀限制不相容。未請求寫入權限，也未將此限制誤判為產品測試失敗。
+- **102／18／128／224 passed** 僅為 `review-pack-m2.md:21–24` 的宿主回報，本輪未獨立重現。
+- **完整 mock Pi 端到端、Linux runtime、`scan-quiet.sh` 與 `run-all.sh` 未執行**。其中 `scan-quiet.sh:14–24` 會寫入暫存目錄及日誌；全套測試整合另屬 M4。
+- **真實 Pi、線上模型 API、實際 `pi-subagents` 未驗證**：依 request 的非目標與規劃揭露保留，不列阻塞。
+- Git 唯讀命令雖成功取得 SHA、差異及狀態，仍輸出 xcrun 快取寫入遭沙盒拒絕的警告；未提升權限。
+
+審計結論：需修正

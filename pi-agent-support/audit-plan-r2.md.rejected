@@ -1,0 +1,65 @@
+## 1. 審查範圍與依據
+
+本輪發現 **1 項規劃阻塞：無 MCP 降級預取的角色與 CLI 參數契約不相容**。
+
+已讀完指定的需求、378 行里程碑規劃、審查包、前輪報告及反偷懶檢查清單，並交叉查閱現有 dispatch、CLI parser、測試註冊與 hooks 相關契約。前輪報告末行沒有換行，`wc -l` 顯示 74，但編號內容至第 75 行。
+
+本次只審查規劃與架構，不以尚未實作或功能測試未執行判定阻塞。全程未修改檔案、未執行 git 寫入。
+
+以下相對路徑均以 `/Users/eason/playground/` 為根目錄。
+
+## 2. 驗收標準逐項核對
+
+| 項目 | 核對結果與證據 |
+|---|---|
+| AC-1：workflow 適配 | M1–M3 已涵蓋 adapter、模型設定、唯讀白名單、兩種隔離模式與安裝卸載；**降級預取契約仍需修正**，見 B1。依據：`ai-agent-loop-records/pi-agent-support/request.md:23`；`ai-agent-loop-records/pi-agent-support/milestones.md:128`、`:160`、`:194`。 |
+| AC-2：agent-context 適配 | M4–M5 涵蓋 MCP 註冊、Extension Hooks、status、snapshot、rollback、卸載及既有 Claude 回歸；已新增事件執行與唯讀跳過案例。依據：`ai-agent-loop-records/pi-agent-support/milestones.md:227`、`:256`、`:261`、`:284`。 |
+| AC-3：rag-harness 適配 | 已涵蓋連結建立、DB 碰撞、卸載、自有檔案保護、MCP 偵測及測試入口登記。依據：`ai-agent-loop-records/pi-agent-support/milestones.md:288`、`:296`、`:305`。 |
+| AC-4：文件與契約 | 四份文件、Pi 關鍵字契約及控制面回歸均已列入，且等待前三軌完成。依據：`ai-agent-loop-records/pi-agent-support/milestones.md:313`、`:315`、`:318`、`:329`。 |
+| 模型設定與前輪 S1 | 已補持久化欄位、六層優先序及安裝後重新啟動 dispatch 的 argv 案例。依據：`ai-agent-loop-records/pi-agent-support/milestones.md:75`、`:77`、`:173`、`:204`。 |
+| 檔案邊界與高風險切片 | M1 唯讀護欄、M5 hooks 寫回邊界已獨立切分；A／B／C 跨 repo 平行，軌內相依修改串行。審查包所稱「軌內無檔案重疊」不精確，應為「軌內有重疊但串行」。依據：`ai-agent-loop-records/pi-agent-support/milestones.md:140`、`:269`、`:339`；`ai-agent-loop-records/pi-agent-support/review-pack.md:14`。 |
+| 相容性與非目標 | 已列 Bash 3.2、ShellCheck、quiet scan、中立性及既有 agent 回歸；真實 Pi 與線上 API 明列非目標，未據此阻塞。依據：`ai-agent-loop-records/pi-agent-support/request.md:12`、`:17`；`ai-agent-loop-records/pi-agent-support/milestones.md:119`、`:214`。 |
+
+本輪文件結構檢查：
+
+- 實測：`/bin/bash /Users/eason/playground/workflow/teamwork-workflow/skill/scripts/check-artifacts.sh request /Users/eason/playground/ai-agent-loop-records/pi-agent-support/request.md` exit 0。
+- 實測：`/bin/bash /Users/eason/playground/workflow/teamwork-workflow/skill/scripts/check-artifacts.sh milestones /Users/eason/playground/ai-agent-loop-records/pi-agent-support/milestones.md` exit 0。
+- 實測：`/bin/bash /Users/eason/playground/workflow/teamwork-workflow/skill/scripts/check-artifacts.sh review-pack /Users/eason/playground/ai-agent-loop-records/pi-agent-support/review-pack.md` exit 0。
+
+上述只證明文件結構有效，不代表功能驗收通過。
+
+## 3. 問題清單
+
+**[阻塞] B1：降級預取命令未遵守 Auditor／Reviewer 的現有介面契約**
+
+- **規劃證據：**`/Users/eason/playground/ai-agent-loop-records/pi-agent-support/milestones.md:98` 統一定義 `agent-context workflow <role> --text …`，RAG 命令則未定義各角色必要輸入。
+- **介面證據：**`/Users/eason/playground/project/agent-context-mcp-server/src/agent_context/workflow_adapter/entry.py:107` 僅為 Explorer／Planner 接受 `--text`；`:112` 規定 Auditor 必須提供 `--report`。現有 dispatch 已將 Reviewer 映射為 Auditor，見 `/Users/eason/playground/workflow/lib/wf-dispatch.sh:436`。RAG Auditor 同樣必須提供 `--report`，見 `/Users/eason/playground/rag-harness/setup/rag-lib/teamwork/tw_adapter.py:266`。
+- **實測：**以下唯讀呼叫現有 CLI 入口，exit 64，回傳 `USAGE_ERROR: ... required: --report`：
+
+  ```sh
+  /Users/eason/.cache/agent-context-py314-venv/bin/python -B -c 'import sys; sys.path.insert(0, "/Users/eason/playground/project/agent-context-mcp-server/src"); from agent_context.workflow_adapter.entry import run; sys.exit(run(["auditor", "--text", "plan-audit-contract-probe"]))'
+  ```
+
+- **對抗查證：**已核對共用契約、M2 與現有角色映射。M2 明定 mock 兩個預取工具，但未要求核對真實 parser；且預取錯誤會轉為警告後繼續，見 `/Users/eason/playground/ai-agent-loop-records/pi-agent-support/milestones.md:100`、`:164`。因此不能把錯誤處理視為成功提供降級檢索。
+- **雙層判定：**屬第一層「AC-1 所需降級路徑的規劃契約不成立」。實測會明確報錯，因此不宣稱符合第二層的「靜默失敗」條件。
+- **必要修正：**補明各角色映射、必要參數及輸入檔來源；Auditor 的 `--report` 是引用查核，不能視為任意文字檢索。M2 增加離線真實 parser 契約檢查，只替換外部程序或資料來源，避免 mock 接受錯誤 argv。
+
+**[建議] S1：MCP「存在」與「啟用」的判定順序仍有歧義**
+
+`milestones.md:94` 規定找到 adapter 就判可用，`:95` 才處理「已停用」。建議明定停用訊號優先於檔案存在，並讓 `:166` 的 fixture 保留 adapter 檔案、僅切換停用狀態。由於已列明該負向案例，未證明後續關卡無法攔截，不另列阻塞。
+
+**[領域提醒] D1：M5 缺少執行環境時，結構斷言不能替代事件行為驗收**
+
+`milestones.md:267` 允許缺少 Node／TypeScript 時改做產生檔結構斷言。這無法證明背景程序確實啟動、事件處理不阻塞或唯讀時未啟動。屆時須將這些行為明列未驗證，不能只揭露「未在真實 Pi 載入」。
+
+## 4. 未驗證項目與原因
+
+- **四倉功能測試、lint 與完整回歸：未執行。**本輪為 Plan Audit；測試可能寫入暫存或安裝產物，未將其當成已通過或失敗。
+- **真實 Pi、pi-subagents、MCP 插件及 Extension 相容性：未驗證。**遵守需求非目標；規劃 `milestones.md:371` 至 `:374` 已揭露相關限制。
+- **本機記憶索引：未取得內容。**`search_context` 回傳 `interactive approval is unavailable in exec mode`，未引用其內容。
+- **RAG：完成有限查證。**已讀 approved 的 AAL-004；`rag_verify` 回傳 `ok: true`、`has_violation: false`。不代表已查遍全部裁示或完成索引時效檢查。
+- **工作樹乾淨度、歷史 stash 與提交身分：未查驗。**本輪未審實作 diff，不宣稱工作樹乾淨或已具備合併資格。
+
+本輪需修正 B1 的角色與預取介面契約；其餘 AC 的規劃覆蓋成立，但不代表實作或使用者驗收通過。
+
+審計結論：需修正

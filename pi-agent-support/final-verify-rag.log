@@ -1,0 +1,59 @@
+[1/6] Running repository hygiene and leak audit...
+OK: hygiene audit passed (122 files checked)
+[2/6] Running rag-lib unit and acceptance tests...
+..........................................................................................................................................................................................................................................................................................
+----------------------------------------------------------------------
+Ran 282 tests in 55.117s
+
+OK
+[3/6] Running teamwork smoke test...
+SKIPPED: TW_SKILL_DIR not set
+PASS: explorer
+PASS: planner
+PASS: builder
+PASS: auditor
+PASS: sentinel
+PASS: sentinel starter
+PASS: builder tamper exit 1
+PASS: auditor tamper exit 1
+PASS: sentinel approved draft exit 1
+PASS: sentinel starter decision draft exit 1
+SKIPPED: TW_SKILL_DIR not set
+OK: tw_smoke_test passed
+[4/6] Running determinism re-verification on fixtures/corpus-acme...
+OK: deterministic fingerprint=618e28f152ba794d2aba60bdeadbeabfa2f121e752e6d29ca78b842f8d827c28 (4999 query bytes)
+[5/6] Running installer test suite...
+=== Running test_install.sh ===
+  PASS: T1 --init --example builds index, writes 4-field config, and queries HITS
+  PASS: T2 --init custom profile, kb, and db succeeds
+  PASS: T3 --install creates symlinks, is idempotent, and preserves existing config fields
+  PASS: T4 non-symlink conflicts rejected (exit 1) with originals preserved
+  PASS: T5 invalid/non-RFC8259 JSON rejected (exit 3) and symlink config rejected (exit 1)
+  PASS: T6 --check passes on real repo
+  PASS: T7 --check --root negative tests all exit 1
+  PASS: T8 --print-workflow-cmd outputs --with-rag, --rag-db, and whitelisted URL
+  PASS: T9 usage errors exit 64 and --help exits 0
+  PASS: T10a --uninstall removes owned symlinks/config and preserves neighbor sentinels & sqlite DB
+  PASS: T10b repeated --uninstall is idempotent and exits 0
+  PASS: T10c foreign and dangling symlinks preserved
+  PASS: T10d non-symlink dir and file preserved
+  PASS: T10e config owned by another checkout preserved
+  PASS: T10f invalid JSON config preserved
+  PASS: T10g symlink config and target sentinel preserved
+  PASS: T10h NaN config preserved even with matching harness_path
+  PASS: T10i Infinity config preserved even with matching harness_path
+  PASS: T11 --db collisions (including case-insensitive variants) with config, skill symlinks, and skills/ rejected (exit 1)
+  PASS: Real HOME untouched before/after test run
+OK: all 20 test groups passed (0 failed)
+[6/6] Running Pi router & MCP detection test suite...
+=== Running test_pi_router.sh ===
+  PASS: S0 Bash 3.2 syntax and forbidden construct checks pass
+  PASS: S1 Pi router symlink creation on --install
+  PASS: S2 Pi router symlink installation is idempotent
+  PASS: S3 --db path colliding with Pi skill symlink path is rejected
+  PASS: S4 user-owned files, directories, foreign/dangling symlinks, and non-dir ancestors under .pi are preserved
+  PASS: S5 --uninstall removes only owned Pi symlink and preserves neighbors/foreign/dangling/non-symlink targets
+  PASS: S6 read_mcp_db detects .pi/agent/mcp.json mcpServers and enforces collision check
+  PASS: Real HOME untouched before/after test run
+OK: all 8 test groups passed (0 failed)
+OK: run_rag_all passed

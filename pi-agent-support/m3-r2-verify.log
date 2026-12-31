@@ -1,0 +1,1083 @@
+[PASS] S0.1 --help exits 0
+[PASS] S0.2 --help documents --pi-family
+[PASS] S0.3 --help documents --pi-tier-high
+[PASS] S0.4 --help documents --pi-tier-fast
+[PASS] S0.5 --help documents --pi-tier-lite
+[PASS] S0.6 invalid --pi-family rejected with exit 2
+[PASS] S0.7 invalid --pi-tier-high rejected with exit 2
+[PASS] S0.8 invalid --pi-tier-fast rejected with exit 2
+[PASS] S0.9 --pi-family without pi in --agents rejected with exit 2
+[PASS] S1.1 interactive stdin selecting pi + family + tiers exits 0
+[PASS] S1.2 interactive listing includes pi
+[PASS] S1.3 roles.conf agents=pi
+[PASS] S1.4 roles.conf pi_family=openai
+[PASS] S1.5 roles.conf pi_tier_high stored
+[PASS] S1.6 roles.conf pi_tier_lite stored
+[PASS] S1.7 ~/.pi/agent/skills/teamwork-workflow linked
+[PASS] S1.8 ~/.pi/agent/skills/git-branch-workflow linked
+[PASS] S1.9 ~/.pi/agent/skills/bdd-acceptance linked
+[PASS] S1.10 interactive PTY selecting 4 (pi) + 3 (gemini) + fast tier exits 0
+[PASS] S1.11 PTY roles.conf agents=pi
+[PASS] S1.12 PTY roles.conf pi_family=gemini
+[PASS] S1.13 PTY roles.conf pi_tier_fast
+[PASS] S2.1 non-interactive with WORKFLOW_PI_* env vars exits 0
+[PASS] S2.2 pi,codex default assignment host=codex
+[PASS] S2.3 pi,codex default assignment auditor=pi
+[PASS] S2.4 env pi_family=gemini persisted
+[PASS] S2.5 env pi_tier_high persisted
+[PASS] S2.6 env pi_tier_fast persisted
+[PASS] S2.7 env pi_tier_lite persisted
+[PASS] S2.8 CLI flags override conflicting WORKFLOW_PI_* exits 0
+[PASS] S2.9 CLI --pi-family beats WORKFLOW_PI_FAMILY
+[PASS] S2.10 CLI --pi-tier-high beats WORKFLOW_PI_TIER_HIGH
+[PASS] S2.11 CLI --pi-tier-fast beats WORKFLOW_PI_TIER_FAST
+[PASS] S2.12 CLI --pi-tier-lite beats WORKFLOW_PI_TIER_LITE
+[PASS] S3.1 --link initial install with pi exits 0
+[PASS] S3.2 ~/.pi/agent/mcp.json merges RAG + AC while preserving user server
+[PASS] S3.3 --link second rerun exits 0
+[PASS] S3.4 --link rerun roles.conf SHA-256 unchanged
+[PASS] S3.5 --link rerun ~/.pi/agent/mcp.json SHA-256 unchanged
+[PASS] S3.6 --link rerun creates no .bak files
+[PASS] S3.7 --link probes existing ~/.pi/agent/mcp.json exits 0
+[PASS] S3.8 probed rag_harness_root matches
+[PASS] S3.9 probed ac_python matches
+[PASS] S3.10 --no-link initial install exits 0
+[PASS] S3.11 --no-link does not create mcp.json
+[PASS] S3.12 --no-link second rerun exits 0
+[PASS] S3.13 --no-link rerun roles.conf SHA-256 unchanged
+[PASS] S3.14 same-name ai-harness-rag mismatch without --backup aborts exit 4
+[PASS] S3.15 conflict stderr mentions ai-harness-rag and --backup
+[PASS] S3.16 conflicting ~/.pi/agent/mcp.json SHA-256 unchanged
+[PASS] S3.17 conflict abort prevents roles.conf write
+[PASS] S3.18 conflict abort prevents pi skills symlink write
+[PASS] S3.19 conflict abort creates no .bak files
+[PASS] S3.20 same-name ai-harness-rag different DB without --backup aborts exit 4
+[PASS] S3.21 different DB conflict keeps ~/.pi/agent/mcp.json SHA-256 unchanged
+[PASS] S3.22 same-name ai-harness-rag conflict with --backup exits 0
+[PASS] S3.23 --backup creates mcp.json.bak.*
+[PASS] S3.24 mcp.json backup SHA-256 matches pre-backup file
+[PASS] S3.25 updated ~/.pi/agent/mcp.json replaces ai-harness-rag and keeps user server
+[PASS] S3.26 --backup install writes roles.conf
+[PASS] S4.1 --status on pi + link install exits 0
+[PASS] S4.2 --status shows agents: pi
+[PASS] S4.3 --status shows pi_family: openai
+[PASS] S4.4 --status shows pi_tier_high
+[PASS] S4.5 --status shows pi/teamwork-workflow: ok
+[PASS] S4.6 --status shows pi RAG mcp=unchanged
+[PASS] S4.7 --status shows pi AC ac-mcp=unchanged
+[PASS] S4.8 --status shows pi_mcp_adapter status
+[PASS] S4.9 legacy roles.conf without pi_* keys passes wf_cfg_validate
+[PASS] S4.10 --status works on legacy roles.conf without pi_* keys
+[PASS] S4.11 --status defaults pi_family display for legacy roles.conf
+[PASS] S5.1 --project-dir --copy with pi exits 0
+[PASS] S5.2 copied agents.d/pi.sh exists
+[PASS] S5.3 project roles.conf exists
+[PASS] S5.4 project roles.conf isolation=host-subtask
+[PASS] S5.5 project roles.conf pi_family=openai
+[PASS] S5.6 project roles.conf pi_tier_fast
+[PASS] S5.7 project pi relative symlink
+[PASS] S5.8 --status --project-dir exits 0
+[PASS] S5.9 --status --project-dir shows pi/teamwork-workflow ok
+[PASS] S5.10 copied project wf-dispatch.sh --dry-run (host-subtask) exits 0
+[PASS] S5.11 copied project wf-dispatch.sh uses host-subtask
+[PASS] S5.12 copied project wf-dispatch.sh --isolation external-cli --dry-run exits 0
+[PASS] S5.13 copied project wf-dispatch.sh restores --model proj-prov/fast:1
+[PASS] S5.14 uninstall --project-dir --yes --purge-config exits 0
+[PASS] S5.15 project .pi directory cleaned after uninstall
+[PASS] S5.16 project roles.conf removed
+[PASS] S6.1 fresh env dispatch --tier high --dry-run exits 0
+[PASS] S6.2 dispatch restores installed pi_tier_high into --model argv
+[PASS] S6.3 fresh env dispatch --tier fast --dry-run exits 0
+[PASS] S6.4 dispatch restores installed pi_family=openai fast model
+[PASS] S7.1 clean pi+RAG+AC install exits 0
+[PASS] S7.2 uninstall preview exits 0
+[PASS] S7.3 uninstall preview mentions pi/teamwork-workflow
+[PASS] S7.4 uninstall preview mentions ai-harness-rag
+[PASS] S7.5 uninstall preview mentions agent-context
+[PASS] S7.6 preview preserves mcp.json
+[PASS] S7.7 uninstall --yes --purge-config exits 0
+[PASS] S7.8 ~/.pi directory cleanly removed when empty
+[PASS] S7.9 roles.conf removed
+[PASS] S7.10 install into user-populated ~/.pi exits 0
+[PASS] S7.11 uninstall with user files & custom MCP exits 0
+[PASS] S7.12 user settings.json preserved
+[PASS] S7.13 user custom skill preserved
+[PASS] S7.14 workflow teamwork-workflow symlink removed
+[PASS] S7.15 customized agent-context preserved notice
+[PASS] S7.16 mcp.json removed only matched ai-harness-rag and kept keep-server + customized agent-context
+[PASS] S8.1 real HOME untouched
+Summary: 108 passed, 0 failed (EXPECTED=108)
+[PASS] T1a WF_ALL_SKILLS constant
+[PASS] T1b wf_skill_source_dir teamwork-workflow
+[PASS] T1c wf_skill_source_dir rejects unknown skill
+[PASS] T1d wf_skill_source_dir rejects path traversal
+[PASS] T1e wf_validate_skills_csv accepts valid subset
+[PASS] T1f wf_validate_skills_csv rejects invalid skill
+[PASS] T1g wf_validate_skills_csv rejects empty csv
+[PASS] T1h wf_path_within_dir accepts direct child
+[PASS] T1i wf_path_within_dir rejects dir itself
+[PASS] T1j wf_path_within_dir rejects sibling prefix
+[PASS] T1k wf_path_within_dir rejects .. traversal
+[PASS] T1l wf_path_within_dir accepts leaf symlink inside dir
+[PASS] T1m wf_path_within_dir rejects symlinked parent escape
+[PASS] T1n state missing
+[PASS] T1o state ok
+[PASS] T1p state conflict-foreign-link (other target)
+[PASS] T1q state conflict-foreign-link (broken link)
+[PASS] T1r state conflict-file (regular file)
+[PASS] T1s state conflict-file (directory)
+[PASS] T1y state conflict-foreign-link (circular symlink)
+[PASS] T1t original removed after mv backup
+[PASS] T1u backup preserves content
+[PASS] T1v collision backup picks distinct path
+[PASS] T1w collision backup preserves pre-existing bak
+[PASS] T1x collision backup preserves second content
+[PASS] T2-3agent install exit 0
+[PASS] T2-3agent roles.conf validates
+[PASS] T2-3agent role.host
+[PASS] T2-3agent role.planner
+[PASS] T2-3agent role.auditor
+[PASS] T2-3agent agy/teamwork-workflow link
+[PASS] T2-3agent agy/git-branch-workflow link
+[PASS] T2-3agent agy/bdd-acceptance link
+[PASS] T2-3agent claude/teamwork-workflow link
+[PASS] T2-3agent claude/git-branch-workflow link
+[PASS] T2-3agent claude/bdd-acceptance link
+[PASS] T2-3agent codex/teamwork-workflow link
+[PASS] T2-3agent codex/git-branch-workflow link
+[PASS] T2-3agent codex/bdd-acceptance link
+[PASS] T2-2agent_cc install exit 0
+[PASS] T2-2agent_cc roles.conf validates
+[PASS] T2-2agent_cc role.host
+[PASS] T2-2agent_cc role.planner
+[PASS] T2-2agent_cc role.auditor
+[PASS] T2-2agent_cc claude/teamwork-workflow link
+[PASS] T2-2agent_cc claude/git-branch-workflow link
+[PASS] T2-2agent_cc claude/bdd-acceptance link
+[PASS] T2-2agent_cc codex/teamwork-workflow link
+[PASS] T2-2agent_cc codex/git-branch-workflow link
+[PASS] T2-2agent_cc codex/bdd-acceptance link
+[PASS] T2-2agent_ac install exit 0
+[PASS] T2-2agent_ac roles.conf validates
+[PASS] T2-2agent_ac role.host
+[PASS] T2-2agent_ac role.planner
+[PASS] T2-2agent_ac role.auditor
+[PASS] T2-2agent_ac agy/teamwork-workflow link
+[PASS] T2-2agent_ac agy/git-branch-workflow link
+[PASS] T2-2agent_ac agy/bdd-acceptance link
+[PASS] T2-2agent_ac codex/teamwork-workflow link
+[PASS] T2-2agent_ac codex/git-branch-workflow link
+[PASS] T2-2agent_ac codex/bdd-acceptance link
+[PASS] T2-2agent_ag install exit 0
+[PASS] T2-2agent_ag roles.conf validates
+[PASS] T2-2agent_ag role.host
+[PASS] T2-2agent_ag role.planner
+[PASS] T2-2agent_ag role.auditor
+[PASS] T2-2agent_ag agy/teamwork-workflow link
+[PASS] T2-2agent_ag agy/git-branch-workflow link
+[PASS] T2-2agent_ag agy/bdd-acceptance link
+[PASS] T2-2agent_ag claude/teamwork-workflow link
+[PASS] T2-2agent_ag claude/git-branch-workflow link
+[PASS] T2-2agent_ag claude/bdd-acceptance link
+[PASS] T2-1agent_claude install exit 0
+[PASS] T2-1agent_claude roles.conf validates
+[PASS] T2-1agent_claude role.host
+[PASS] T2-1agent_claude role.planner
+[PASS] T2-1agent_claude role.auditor
+[PASS] T2-1agent_claude claude/teamwork-workflow link
+[PASS] T2-1agent_claude claude/git-branch-workflow link
+[PASS] T2-1agent_claude claude/bdd-acceptance link
+[PASS] T2-1agent_codex install exit 0
+[PASS] T2-1agent_codex roles.conf validates
+[PASS] T2-1agent_codex role.host
+[PASS] T2-1agent_codex role.planner
+[PASS] T2-1agent_codex role.auditor
+[PASS] T2-1agent_codex codex/teamwork-workflow link
+[PASS] T2-1agent_codex codex/git-branch-workflow link
+[PASS] T2-1agent_codex codex/bdd-acceptance link
+[PASS] T2-1agent_agy install exit 0
+[PASS] T2-1agent_agy roles.conf validates
+[PASS] T2-1agent_agy role.host
+[PASS] T2-1agent_agy role.planner
+[PASS] T2-1agent_agy role.auditor
+[PASS] T2-1agent_agy agy/teamwork-workflow link
+[PASS] T2-1agent_agy agy/git-branch-workflow link
+[PASS] T2-1agent_agy agy/bdd-acceptance link
+[PASS] T2-1agent_claude no codex skills dir
+[PASS] T2-1agent_claude no agy skills dir
+[PASS] T2-1agent_claude no legacy agy skills dir
+[PASS] T2-ov explicit role and skill override install
+[PASS] T2-ov host
+[PASS] T2-ov planner
+[PASS] T2-ov auditor
+[PASS] T2-ov reviewer
+[PASS] T2-ov skills
+[PASS] T2-ov claude/teamwork-workflow
+[PASS] T2-ov claude/git-branch-workflow not installed
+[PASS] T2-err missing --agents returns exit 2
+[PASS] T2-err unknown agent returns exit 2
+[PASS] T2-err role not in agents returns exit 2
+[PASS] T3a interactive 3-agent defaults exit 0
+[PASS] T3a interactive agents
+[PASS] T3a interactive host
+[PASS] T3a interactive planner
+[PASS] T3a interactive auditor
+[PASS] T3a interactive codex/bdd-acceptance
+[PASS] T3b interactive 2-agent custom roles exit 0
+[PASS] T3b interactive host
+[PASS] T3b interactive planner
+[PASS] T3b interactive auditor
+[PASS] T3b interactive reviewer
+[PASS] T3c interactive 1-agent partial skills exit 0
+[PASS] T3c interactive 1-agent shows isolation notice
+[PASS] T3c interactive skills
+[PASS] T3c claude/teamwork-workflow
+[PASS] T3c bdd-acceptance not installed
+[PASS] T3d interactive invalid role returns exit 2
+[PASS] T4a idempotent rerun exit 0
+[PASS] T4b idempotent output marks unchanged
+[PASS] T4c idempotent rerun creates zero backups
+[PASS] T4d idempotent link still ok
+[PASS] T4e idempotent rerun creates zero config backups
+[PASS] T4f idempotent output marks config unchanged
+[PASS] T5a conflict regular file rejected with path
+[PASS] T5b conflict regular file preserved
+[PASS] T5c pre-flight prevents partial claude symlink
+[PASS] T5d pre-flight prevents writing roles.conf
+[PASS] T5e conflict directory rejected with path
+[PASS] T5f conflict dir contents preserved
+[PASS] T5g existing roles.conf preserved on conflict
+[PASS] T5h conflict foreign symlink rejected with path
+[PASS] T5i foreign symlink target preserved
+[PASS] T5j circular symlink conflict rejected without hang
+[PASS] T5k config existing.txt rejected with path
+[PASS] T5l existing.txt content preserved
+[PASS] T5m pre-flight prevents creating symlinks on config conflict
+[PASS] T5n --dry-run config existing.txt rejected without --backup
+[PASS] T5o --dry-run preserves existing.txt
+[PASS] T5p different roles.conf rejected with path
+[PASS] T5q different roles.conf preserved
+[PASS] T5r pre-flight prevents creating claude symlinks on different config conflict
+[PASS] T5s --dry-run different roles.conf rejected without --backup
+[PASS] T5t symlink config rejected with path
+[PASS] T5u pre-flight prevents creating symlinks on symlink config conflict
+[PASS] T6a --backup resolves regular file conflict
+[PASS] T6b --backup creates new codex/teamwork-workflow link
+[PASS] T6c --backup created .bak file
+[PASS] T6d --backup file preserves original content
+[PASS] T6e --backup resolves foreign symlink conflict
+[PASS] T6f --backup creates new claude/git-branch-workflow link
+[PASS] T6g --backup created .bak for foreign symlink
+[PASS] T6h --backup foreign symlink keeps original link target
+[PASS] T6i --dry-run --backup on existing.txt exit 0
+[PASS] T6j --dry-run --backup prints config backup preview
+[PASS] T6k --dry-run --backup keeps existing.txt untouched
+[PASS] T6l --backup overwrites existing.txt after backup
+[PASS] T6m --backup created existing.txt.bak.*
+[PASS] T6n --backup existing.txt.bak preserves original content
+[PASS] T6o --backup writes new config agents
+[PASS] T6p --backup installs claude skill link
+[PASS] T6q --backup replaces different roles.conf after backup
+[PASS] T6r --backup created roles.conf.bak.*
+[PASS] T6s --backup roles.conf.bak preserves old agents
+[PASS] T6t --backup new roles.conf has new agents
+[PASS] T7a --dry-run exit 0
+[PASS] T7b --dry-run output mentions DRY-RUN and ln -s
+[PASS] T7c --dry-run output mentions config path
+[PASS] T7d --dry-run does not create config file
+[PASS] T7e --dry-run does not create claude skills dir
+[PASS] T7f --dry-run without --backup rejects conflict
+[PASS] T7g --dry-run --backup exit 0
+[PASS] T7h --dry-run --backup mentions DRY-RUN mv
+[PASS] T7i --dry-run --backup leaves conflict file untouched
+[PASS] T8a --status missing config returns exit 2
+[PASS] T8b --status installed returns exit 0
+[PASS] T8c --status shows agents
+[PASS] T8d --status shows claude/teamwork-workflow ok
+[PASS] T8e --status shows codex/bdd-acceptance ok
+[PASS] T8f --status with missing link returns exit 0
+[PASS] T8g --status shows missing for removed link
+[PASS] T8h --status shows conflict-file
+[PASS] T8i --status shows conflict-foreign-link
+[PASS] T9a install respects WORKFLOW_SKILLS_DIR_* overrides
+[PASS] T9b WORKFLOW_SKILLS_DIR_AGY link
+[PASS] T9c WORKFLOW_SKILLS_DIR_CLAUDE link
+[PASS] T9d WORKFLOW_SKILLS_DIR_CODEX link
+[PASS] T9e default home claude dir untouched when overridden
+[PASS] T9g default home agents dir untouched when overridden
+[PASS] T9f --status respects WORKFLOW_SKILLS_DIR_*
+[PASS] T9h partial WORKFLOW_SKILLS_DIR_AGY override with agy,codex exit 0
+[PASS] T9i partial override installs agy to custom dir
+[PASS] T9j partial override installs codex to .agents/skills
+[PASS] T10a sentinel detects modified existing roles.conf content
+[PASS] T10b sentinel detects modified nested skill file content
+[PASS] T11a _wf_norm_win_drive_path C:/...
+[PASS] T11b _wf_norm_win_drive_path C:\...
+[PASS] T11c _wf_norm_win_drive_path empty stays empty
+[PASS] T11d _wf_norm_win_drive_path preserves POSIX backslash
+[PASS] T11e install.sh --dry-run accepts Windows --home/--config
+[PASS] T11f install.sh --dry-run normalizes --config
+[PASS] T11g install.sh --dry-run normalizes --home
+[PASS] T11h install.sh --dry-run never produces /C:/
+[PASS] T12a agy,codex --dry-run exit 0
+[PASS] T12b agy,codex --dry-run prints teamwork-workflow ln -s once
+[PASS] T12c agy,codex --dry-run prints 3 total ln -s lines
+[PASS] T12d agy,codex install exit 0
+[PASS] T12e agy,codex install writes teamwork-workflow link once
+[PASS] T12f agy,codex fresh install emits zero unchanged lines
+[PASS] T12g agy,codex --status exit 0
+[PASS] T12h --status keeps agy/teamwork-workflow
+[PASS] T12i --status keeps codex/teamwork-workflow
+[PASS] T12j --status keeps agy/bdd-acceptance
+[PASS] T12k --status keeps codex/bdd-acceptance
+[PASS] T12l agy,codex conflict rejects with path
+[PASS] T12m agy,codex conflict reports error once
+[PASS] T12n agy,codex --dry-run --backup exit 0
+[PASS] T12o agy,codex --dry-run --backup prints mv once
+[PASS] T12p agy,codex --backup exit 0
+[PASS] T12q agy,codex --backup creates one backup file
+[PASS] T12r agy,codex --backup prints [BACKUP] mv once
+[PASS] T13u1 wf_legacy_agy_skills_dir strips trailing slash
+[PASS] T13u2 wf_legacy_agy_skills_dir normalizes Windows drive path
+[PASS] T13u3 wf_paths_equivalent matches trailing slash and /./
+[PASS] T13u4 wf_paths_equivalent matches symlinked home
+[PASS] T13u5 wf_paths_equivalent distinguishes distinct dirs
+[PASS] T13u6 wf_path_has_unsafe_symlink_component allows real dir
+[PASS] T13u7 wf_path_has_unsafe_symlink_component rejects symlink leaf dir
+[PASS] T13u8 wf_path_has_unsafe_symlink_component rejects symlink parent dir
+[PASS] T13u9 wf_path_has_unsafe_symlink_component rejects .. traversal
+[PASS] T13a1 install agy with legacy symlinks exit 0
+[PASS] T13a2 new .agents/skills/teamwork-workflow link ok
+[PASS] T13a3 legacy teamwork-workflow symlink removed
+[PASS] T13a2 new .agents/skills/git-branch-workflow link ok
+[PASS] T13a3 legacy git-branch-workflow symlink removed
+[PASS] T13a2 new .agents/skills/bdd-acceptance link ok
+[PASS] T13a3 legacy bdd-acceptance symlink removed
+[PASS] T13a4 legacy skills directory itself preserved
+[PASS] T13a5 mcp_config.json preserved untouched
+[PASS] T13b1 install agy with legacy third-party entries exits 0 without conflict
+[PASS] T13b2 legacy repo-owned teamwork-workflow removed
+[PASS] T13b3 legacy regular file git-branch-workflow preserved
+[PASS] T13b4 legacy wrong-skill symlink bdd-acceptance preserved
+[PASS] T13b5 legacy third-party directory preserved
+[PASS] T13b6 legacy broken symlink preserved
+[PASS] T13b7 legacy foreign symlink preserved
+[PASS] T13b8 legacy circular symlink preserved
+[PASS] T13b9 zero .bak files created in legacy dir
+[PASS] T13b10 --backup install with legacy third-party entries exits 0
+[PASS] T13b11 --backup never creates .bak files in legacy dir
+[PASS] T13b12 --backup preserves legacy regular file
+[PASS] T13c1 --dry-run with legacy symlink exits 0
+[PASS] T13c2 --dry-run previews legacy symlink removal with [DRY-RUN]
+[PASS] T13c3 --dry-run does not delete legacy symlink
+[PASS] T13d1 WORKFLOW_SKILLS_DIR_AGY=legacy/ exit 0
+[PASS] T13d2 WORKFLOW_SKILLS_DIR_AGY=legacy/ keeps installed teamwork-workflow
+[PASS] T13d3 WORKFLOW_SKILLS_DIR_AGY=legacy/ keeps installed bdd-acceptance
+[PASS] T13d4 /tmp vs /private/tmp override exit 0
+[PASS] T13d5 /tmp vs /private/tmp keeps installed teamwork-workflow
+[PASS] T13d6 /tmp vs /private/tmp keeps installed git-branch-workflow
+[PASS] T13d7 symlinked home override exit 0
+[PASS] T13d8 symlinked home override keeps installed teamwork-workflow
+[PASS] T13e1 single-skill agy install exits 0
+[PASS] T13e2 new teamwork-workflow link ok
+[PASS] T13e3 unselected git-branch-workflow not installed in .agents/skills
+[PASS] T13e4 legacy teamwork-workflow cleaned across all WF_ALL_SKILLS
+[PASS] T13e4 legacy git-branch-workflow cleaned across all WF_ALL_SKILLS
+[PASS] T13e4 legacy bdd-acceptance cleaned across all WF_ALL_SKILLS
+[PASS] T13f1 pre-flight conflict exits non-zero
+[PASS] T13f2 pre-flight failure preserves legacy teamwork-workflow
+[PASS] T13f2 pre-flight failure preserves legacy git-branch-workflow
+[PASS] T13f2 pre-flight failure preserves legacy bdd-acceptance
+[PASS] T13g1 claude,codex install exits 0
+[PASS] T13g2 non-agy install preserves legacy teamwork-workflow
+[PASS] T13g2 non-agy install preserves legacy git-branch-workflow
+[PASS] T13g2 non-agy install preserves legacy bdd-acceptance
+[PASS] T13h1 symlinked legacy dir skips safely with exit 0
+[PASS] T13h2 symlinked legacy dir emits [WARN]
+[PASS] T13h3 new .agents/skills/teamwork-workflow still installed
+[PASS] T13h4 external symlink inside symlinked legacy dir NOT deleted
+[PASS] T13h5 legacy dir symlink itself preserved
+[PASS] T13h6 strict_unsafe=1 returns exit 2 on symlinked legacy dir
+[PASS] T13h7 strict_unsafe=1 preserves external symlink
+[PASS] T13h8 symlinked parent .gemini/config skips safely with exit 0
+[PASS] T13h9 external link under symlinked parent NOT deleted
+[PASS] T14u1 wf_legacy_agy_cleanup_status returns skip-equivalent when protected list contains legacy dir
+[PASS] T14u2 wf_legacy_agy_cleanup_status returns ready when protected list excludes legacy dir
+[PASS] T14u3 wf_legacy_agy_cleanup_status accepts multiple positional protected dir args
+[PASS] T14a1 B2a WORKFLOW_SKILLS_DIR_CODEX=legacy --agents agy,codex --dry-run exit 0
+[PASS] T14a2 B2a --dry-run never previews removing Codex legacy symlink
+[PASS] T14a3 B2a --dry-run accepts existing Codex symlink as unchanged
+[PASS] T14a4 B2a trailing-slash WORKFLOW_SKILLS_DIR_CODEX=legacy/ --dry-run exit 0
+[PASS] T14a5 B2a trailing-slash --dry-run never previews removing legacy symlink
+[PASS] T14b1 B2b WORKFLOW_SKILLS_DIR_CODEX=legacy --agents agy,codex install exit 0
+[PASS] T14b2 B2b install never removes Codex legacy symlink
+[PASS] T14b3 B2b codex .gemini/config/skills/teamwork-workflow intact
+[PASS] T14b4 B2b agy .agents/skills/teamwork-workflow intact
+[PASS] T14b3 B2b codex .gemini/config/skills/git-branch-workflow intact
+[PASS] T14b4 B2b agy .agents/skills/git-branch-workflow intact
+[PASS] T14b3 B2b codex .gemini/config/skills/bdd-acceptance intact
+[PASS] T14b4 B2b agy .agents/skills/bdd-acceptance intact
+[PASS] T14b5 B2b --status exit 0
+[PASS] T14b6 B2b --status reports agy/teamwork-workflow ok
+[PASS] T14b7 B2b --status reports codex/teamwork-workflow ok
+[PASS] T14b8 B2b /tmp vs /private/tmp WORKFLOW_SKILLS_DIR_CODEX install exit 0
+[PASS] T14b9 B2b /tmp vs /private/tmp codex link intact
+[PASS] T14b10 B2b /tmp vs /private/tmp agy link intact
+[PASS] T14c1 B1a initial agy,codex install exit 0
+[PASS] T14c2 B1a shrink agy,codex -> codex install exit 0
+[PASS] T14c3 B1a shared .agents/skills/teamwork-workflow remains ok
+[PASS] T14c3 B1a shared .agents/skills/git-branch-workflow remains ok
+[PASS] T14c3 B1a shared .agents/skills/bdd-acceptance remains ok
+[PASS] T14c4 B1a --status after shrink to codex exit 0
+[PASS] T14c5 B1a --status shows codex/teamwork-workflow ok
+[PASS] T14c6 B1a --status shows codex/git-branch-workflow ok
+[PASS] T14c7 B1a --status shows codex/bdd-acceptance ok
+[PASS] T14c8 B1a --status excludes removed agy
+[PASS] T14c9 B1a legacy third-party file untouched
+[PASS] T14c10 B1a pre-placed legacy symlink untouched when agy removed
+[PASS] T14d1 B1b initial agy,codex install exit 0
+[PASS] T14d2 B1b shrink agy,codex -> agy install exit 0
+[PASS] T14d3 B1b shared .agents/skills/teamwork-workflow remains ok
+[PASS] T14d3 B1b shared .agents/skills/git-branch-workflow remains ok
+[PASS] T14d3 B1b shared .agents/skills/bdd-acceptance remains ok
+[PASS] T14d4 B1b --status after shrink to agy exit 0
+[PASS] T14d5 B1b --status shows agy/teamwork-workflow ok
+[PASS] T14d6 B1b --status shows agy/git-branch-workflow ok
+[PASS] T14d7 B1b --status shows agy/bdd-acceptance ok
+[PASS] T14d8 B1b --status excludes removed codex
+[PASS] T10c real HOME untouched
+Summary: 339 passed, 0 failed (EXPECTED=339)
+[PASS] T0a static guard: uninstall.sh contains no rm -r / rm -rf
+[PASS] T0b static guard: uninstall.sh contains no here-doc/here-string
+[PASS] T0c --help exit 0
+[PASS] T0d --help documents --yes
+[PASS] T0e --help documents --purge-config
+[PASS] T0f --help documents --dry-run
+[PASS] T0g unknown flag exit 1
+[PASS] T0h --config missing value exit 1
+[PASS] T1a default preview (no --yes) exit 0
+[PASS] T1b default preview prints DRY-RUN
+[PASS] T1c default preview reminds --yes
+[PASS] T1d default preview lists claude/teamwork-workflow
+[PASS] T1e default preview keeps claude/teamwork-workflow link
+[PASS] T1f default preview keeps codex/bdd-acceptance link
+[PASS] T1g default preview keeps agy/git-branch-workflow link
+[PASS] T1h default preview keeps roles.conf
+[PASS] T1i --dry-run --purge-config exit 0
+[PASS] T1j --dry-run --purge-config previews config removal
+[PASS] T1k --dry-run --purge-config keeps roles.conf
+[PASS] T1l --dry-run --purge-config keeps symlinks
+[PASS] T1m --yes --dry-run --purge-config exit 0
+[PASS] T1n --yes --dry-run keeps symlinks intact
+[PASS] T1o --yes --dry-run keeps roles.conf intact
+[PASS] T2a --yes (no purge) exit 0
+[PASS] T2b claude/teamwork-workflow removed
+[PASS] T2c claude/git-branch-workflow removed
+[PASS] T2d claude/bdd-acceptance removed
+[PASS] T2e codex/teamwork-workflow removed
+[PASS] T2f codex/git-branch-workflow removed
+[PASS] T2g codex/bdd-acceptance removed
+[PASS] T2h agy/teamwork-workflow removed
+[PASS] T2i agy/git-branch-workflow removed
+[PASS] T2j agy/bdd-acceptance removed
+[PASS] T2k roles.conf preserved without --purge-config
+[PASS] T2l output informs config preserved
+[PASS] T2m idempotent --yes rerun exit 0
+[PASS] T2n idempotent --yes rerun reports missing
+[PASS] T2o idempotent --yes rerun still preserves roles.conf
+[PASS] T3a --yes --purge-config exit 0
+[PASS] T3b claude/teamwork-workflow removed
+[PASS] T3c codex/bdd-acceptance removed
+[PASS] T3d roles.conf removed with --purge-config
+[PASS] T3e preview after purge exit 0 (idempotent)
+[PASS] T3f --yes after purge exit 0 (idempotent)
+[PASS] T3g --yes --purge-config after purge exit 0 (idempotent)
+[PASS] T4a safe-keep --yes exit 0
+[PASS] T4b valid repo link claude/teamwork-workflow removed
+[PASS] T4c valid repo link codex/bdd-acceptance removed
+[PASS] T4d regular file preserved intact
+[PASS] T4e directory and contents preserved intact
+[PASS] T4f unrelated other skill file preserved intact
+[PASS] T4g foreign symlink preserved
+[PASS] T4h external target content untouched
+[PASS] T4i broken symlink preserved
+[PASS] T4j output explicitly reports kept/preserved items
+[PASS] T4k repo source dir still intact
+[PASS] T4l foreign/wrong/circular symlinks --yes exit 0
+[PASS] T4m wrong-skill symlink preserved
+[PASS] T4n foreign file symlink preserved
+[PASS] T4o external file content untouched
+[PASS] T4p circular symlink preserved without hang
+[PASS] T4q missing skills_dir uninstall exit 0
+[PASS] T4r missing skills_dir config purged
+[PASS] T5a symlinked skills_dir rejected with exit 2
+[PASS] T5b symlink inside external dir NOT deleted
+[PASS] T5c external dir file untouched
+[PASS] T5d skills_dir symlink itself untouched
+[PASS] T5e roles.conf preserved on unsafe skills_dir error
+[PASS] T5f symlinked parent (.claude) rejected with exit 2
+[PASS] T5g symlink inside external parent dir NOT deleted
+[PASS] T5h symlinked WORKFLOW_SKILLS_DIR_CLAUDE rejected with exit 2
+[PASS] T5i symlink inside WORKFLOW_SKILLS_DIR_CLAUDE target NOT deleted
+[PASS] T5j traversal in WORKFLOW_SKILLS_DIR_CLAUDE rejected with exit 2
+[PASS] T5k traversal target NOT deleted
+[PASS] T5l foreign repo_root rejected with exit 2
+[PASS] T5m foreign repo symlink NOT deleted
+[PASS] T5n foreign repo_root roles.conf NOT purged
+[PASS] T5o repo_root with .. traversal rejected with exit 2
+[PASS] T5p symlink untouched on repo_root traversal
+[PASS] T5q traversal roles.conf NOT purged
+[PASS] T5r roles.conf with $ injection rejected with exit 2
+[PASS] T5s symlink untouched on $ injection
+[PASS] T5t injected roles.conf NOT purged
+[PASS] T5u skills=../escape rejected with exit 2
+[PASS] T5v escape symlink untouched
+[PASS] T5w bad-skills roles.conf NOT purged
+[PASS] T5x symlink --config rejected with exit 2
+[PASS] T5y symlink --config NOT deleted
+[PASS] T5z real config target NOT deleted
+[PASS] T5aa skill symlink untouched on symlink config
+[PASS] T5ab broken symlink --config rejected with exit 2
+[PASS] T5ac broken symlink --config NOT deleted
+[PASS] T5ad directory --config rejected with exit 2
+[PASS] T5ae directory --config untouched
+[PASS] T5af unrelated regular file --config rejected with exit 2
+[PASS] T5ag unrelated regular file NOT deleted
+[PASS] T5ah mixed safe+unsafe agents rejected with exit 2
+[PASS] T5ai pre-flight preserves safe agent link on abort
+[PASS] T5aj pre-flight preserves unsafe agent link on abort
+[PASS] T5ak pre-flight preserves config on abort
+[PASS] T5al missing skills key rejected with exit 2
+[PASS] T5am missing skills error mentions skills on stderr
+[PASS] T5an missing skills roles.conf NOT purged
+[PASS] T5ao missing skills preserves claude/teamwork-workflow
+[PASS] T5ap missing skills preserves claude/git-branch-workflow
+[PASS] T5aq missing skills preserves claude/bdd-acceptance
+[PASS] T5ar empty skills= rejected with exit 2
+[PASS] T5as empty skills= error mentions skills on stderr
+[PASS] T5at empty skills= roles.conf NOT purged
+[PASS] T5au empty skills= preserves claude/teamwork-workflow
+[PASS] T5av empty skills= preserves claude/git-branch-workflow
+[PASS] T5aw empty skills= preserves claude/bdd-acceptance
+[PASS] T6a custom skills dir installed
+[PASS] T6b uninstall with WORKFLOW_SKILLS_DIR_CLAUDE exit 0
+[PASS] T6c custom skills dir symlink removed
+[PASS] T6d custom install config purged
+[PASS] T7a sentinel detects modified roles.conf
+[PASS] T7b sentinel detects modified nested skill file
+[PASS] T7c sentinel detects deleted symlink
+[PASS] T8a uninstall.sh missing Windows config path exits 0
+[PASS] T8b uninstall.sh normalizes Windows --config to /c/...
+[PASS] T8c uninstall.sh never produces /C:/
+[PASS] T9a agy,codex shared preview exit 0
+[PASS] T9b agy,codex shared preview removes each skill once (3)
+[PASS] T9c agy,codex shared preview keeps first agent agy
+[PASS] T9d agy,codex shared preview skips duplicate codex
+[PASS] T9e agy,codex shared --yes exit 0
+[PASS] T9f agy,codex shared --yes removes 3 symlinks
+[PASS] T9g agy,codex shared --yes prints no missing skip
+[PASS] T9h agy,codex shared --yes does not mention codex/
+[PASS] T9i agy,codex shared teamwork-workflow removed
+[PASS] T9j agy,codex shared git-branch-workflow removed
+[PASS] T9k agy,codex shared bdd-acceptance removed
+[PASS] T9l agy,codex shared non-repo file preserved
+[PASS] T9m single-agent agy --yes exit 0
+[PASS] T9n single-agent agy removes .agents/skills/teamwork-workflow
+[PASS] T9o single-agent agy preserves .claude/skills/teamwork-workflow
+[PASS] T9p single-agent agy output does not mention claude/
+[PASS] T9q single-agent agy preserves non-repo item
+[PASS] T9r single-agent codex --yes exit 0
+[PASS] T9s single-agent codex removes .agents/skills/teamwork-workflow
+[PASS] T9t single-agent codex preserves .claude/skills/teamwork-workflow
+[PASS] T9u single-agent codex output does not mention claude/ or agy/
+[PASS] T9v split WORKFLOW_SKILLS_DIR_AGY --yes exit 0
+[PASS] T9w split removes custom agy symlink
+[PASS] T9x split removes codex .agents/skills symlink
+[PASS] T10a1 legacy default preview exit 0
+[PASS] T10a2 legacy default preview lists legacy teamwork-workflow with [DRY-RUN]
+[PASS] T10a3 legacy default preview keeps with --yes token
+[PASS] T10a4 legacy default preview keeps teamwork-workflow
+[PASS] T10a5 legacy default preview keeps git-branch-workflow
+[PASS] T10a6 legacy default preview keeps bdd-acceptance
+[PASS] T10a7 legacy --yes --dry-run exit 0
+[PASS] T10a8 legacy --yes --dry-run lists legacy bdd-acceptance with [DRY-RUN]
+[PASS] T10a9 legacy --yes --dry-run keeps legacy teamwork-workflow
+[PASS] T10a10 legacy --yes --dry-run keeps legacy bdd-acceptance
+[PASS] T10a11 legacy --yes --dry-run keeps new .agents/skills/teamwork-workflow
+[PASS] T10b1 legacy subset --yes exit 0
+[PASS] T10b2 new .agents/skills/teamwork-workflow removed
+[PASS] T10b3 legacy teamwork-workflow removed
+[PASS] T10b4 legacy git-branch-workflow removed despite roles.conf subset
+[PASS] T10b5 legacy bdd-acceptance removed despite roles.conf subset
+[PASS] T10b6 legacy skills directory itself preserved
+[PASS] T10b7 mcp_config.json preserved untouched
+[PASS] T10c1 legacy third-party/foreign/broken/wrong-skill --yes exit 0
+[PASS] T10c2 legacy third-party file preserved
+[PASS] T10c3 legacy third-party dir preserved
+[PASS] T10c4 legacy foreign symlink preserved
+[PASS] T10c5 legacy external target untouched
+[PASS] T10c6 legacy broken symlink preserved
+[PASS] T10c7 legacy wrong-skill symlink preserved
+[PASS] T10c8 legacy file/dir at skill slots --yes exit 0
+[PASS] T10c9 legacy regular file at skill slot preserved
+[PASS] T10c10 legacy dir at skill slot preserved
+[PASS] T10c11 legacy valid repo link bdd-acceptance removed
+[PASS] T10d1 equivalent trailing-slash preview exit 0
+[PASS] T10d2 equivalent trailing-slash preview skips duplicate legacy line
+[PASS] T10d3 equivalent trailing-slash preview lists 1 planned removal
+[PASS] T10d4 equivalent trailing-slash --yes exit 0
+[PASS] T10d5 equivalent trailing-slash --yes skips legacy cleanup
+[PASS] T10d6 equivalent trailing-slash removes planned teamwork-workflow
+[PASS] T10d7 equivalent trailing-slash preserves third-party file
+[PASS] T10d8 equivalent trailing-slash leaves non-planned bdd-acceptance untouched
+[PASS] T10d9 /tmp vs /private/tmp override --yes exit 0
+[PASS] T10d10 /tmp vs /private/tmp override skips legacy cleanup
+[PASS] T10d11 /tmp vs /private/tmp override removes planned teamwork-workflow
+[PASS] T10d12 /tmp vs /private/tmp override preserves third-party file
+[PASS] T10d13 /tmp vs /private/tmp override leaves non-planned bdd-acceptance untouched
+[PASS] T10d14 /tmp home with absent .gemini exits 0
+[PASS] T10d15 /tmp home with absent .gemini removes .agents/skills link
+[PASS] T10e1 symlinked legacy dir aborted with exit 2
+[PASS] T10e2 symlinked legacy dir preserves new .agents/skills link
+[PASS] T10e3 symlinked legacy dir preserves new .claude/skills link
+[PASS] T10e4 symlinked legacy dir preserves external link
+[PASS] T10e5 symlinked legacy dir preserves external file
+[PASS] T10e6 symlinked legacy dir preserves roles.conf
+[PASS] T10e7 symlinked parent .gemini aborted with exit 2
+[PASS] T10e8 symlinked parent .gemini preserves new .agents/skills link
+[PASS] T10e9 symlinked parent .gemini preserves external link
+[PASS] T10e10 symlinked parent .gemini preserves roles.conf
+[PASS] T10e11 symlinked parent .gemini/config aborted with exit 2
+[PASS] T10e12 symlinked parent .gemini/config preserves new .agents/skills link
+[PASS] T10e13 symlinked parent .gemini/config preserves external link
+[PASS] T10e14 symlinked parent .gemini/config preserves roles.conf
+[PASS] T10e15 non-directory legacy path aborted with exit 2
+[PASS] T10e16 non-directory legacy path preserves new .agents/skills link
+[PASS] T10e17 non-directory legacy path preserves regular file
+[PASS] T10e18 non-directory legacy path preserves roles.conf
+[PASS] T10e19 symlinked .gemini with absent config/skills aborted with exit 2
+[PASS] T10e20 symlinked .gemini with absent config/skills reports unsafe legacy dir
+[PASS] T10e21 symlinked .gemini with absent config/skills preserves safe agy link
+[PASS] T10e22 symlinked .gemini with absent config/skills preserves roles.conf
+[PASS] T10e23 symlinked --home with absent .gemini aborted with exit 2
+[PASS] T10e24 symlinked --home with absent .gemini preserves safe agy link
+[PASS] T10e25 symlinked --home with absent .gemini preserves roles.conf
+[PASS] T10f1 non-agy (claude,codex) --yes exit 0
+[PASS] T10f2 non-agy removes .claude/skills/teamwork-workflow
+[PASS] T10f3 non-agy removes .agents/skills/teamwork-workflow
+[PASS] T10f4 non-agy preserves legacy teamwork-workflow
+[PASS] T10f5 non-agy preserves legacy git-branch-workflow
+[PASS] T10f6 non-agy preserves legacy bdd-acceptance
+[PASS] T10f7 non-agy output does not mention legacy
+[PASS] T10g1 codex-legacy-equiv preview exit 0
+[PASS] T10g2 codex-legacy-equiv preview skips duplicate legacy line
+[PASS] T10g3 codex-legacy-equiv preview lists 2 planned removals
+[PASS] T10g4 codex-legacy-equiv preview prints legacy path once
+[PASS] T10g5 codex-legacy-equiv --yes exit 0
+[PASS] T10g6 codex-legacy-equiv --yes skips legacy cleanup
+[PASS] T10g7 codex-legacy-equiv --yes removes 2 planned symlinks
+[PASS] T10g8 codex-legacy-equiv removes agy .agents/skills/teamwork-workflow
+[PASS] T10g9 codex-legacy-equiv removes codex .gemini/config/skills/teamwork-workflow
+[PASS] T10g10 codex-legacy-equiv preserves agy third-party file
+[PASS] T10g11 codex-legacy-equiv preserves codex third-party file
+[PASS] T10g12 codex-legacy-equiv leaves non-planned bdd-acceptance untouched
+[PASS] T7d real HOME untouched
+Summary: 235 passed, 0 failed (EXPECTED=235)
+[PASS] T0a --help exit 0
+[PASS] T0b --help lists --with-rag
+[PASS] T0c --help lists --rag-db
+[PASS] T0d --help lists --rag-repo-url
+[PASS] T0e --rag-db without --with-rag returns exit 2
+[PASS] T0f --rag-repo-url without --with-rag returns exit 2
+[PASS] T0g invalid url (-u/tmp/evil) returns exit 2
+[PASS] T0g invalid url (http://insecure.example.com/repo.git) returns exit 2
+[PASS] T0g invalid url (ftp://example.com/repo.git) returns exit 2
+[PASS] T0g invalid url (https://example.com/$evil.git) returns exit 2
+[PASS] T0h unsafe rag_harness_root returns exit 2
+[PASS] T0i unsafe rag_db_path returns exit 2
+[PASS] T0j non-empty missing harness returns exit 2
+[PASS] T0k non-empty dir file preserved
+[PASS] T0l non-empty error writes no config
+[PASS] T1a non-interactive --with-rag + --rag-db exit 0
+[PASS] T1b roles.conf rag_harness_root
+[PASS] T1c roles.conf rag_db_path
+[PASS] T1d agy json created
+[PASS] T1e claude json created
+[PASS] T1f codex toml created
+[PASS] T1g agy and claude JSON entries valid
+[PASS] T1h codex TOML has server header
+[PASS] T1i codex TOML has rag_mcp.py
+[PASS] T1j codex TOML has db path
+[PASS] T1k CLI mode (--with-rag only) exit 0
+[PASS] T1l CLI mode sets rag_harness_root
+[PASS] T1m CLI mode leaves rag_db_path unset
+[PASS] T1n CLI mode does not create .claude.json
+[PASS] T1o CLI mode prints CLI fallback notice
+[PASS] T2a auto git clone from local repo exit 0
+[PASS] T2b cloned harness passes wf_rag_harness_ok
+[PASS] T2c cloned install wrote roles.conf
+[PASS] T2d cloned install wrote .claude.json
+[PASS] T2e clone into empty dir via file:// exit 0
+[PASS] T2f empty dir cloned harness ok
+[PASS] T3a incomplete cloned repo returns exit 2
+[PASS] T3b incomplete clone writes no roles.conf
+[PASS] T3c incomplete clone writes no symlinks
+[PASS] T3d incomplete clone writes no .claude.json
+[PASS] T4a baseline non-RAG install exit 0
+[PASS] T4b interactive N exit 0
+[PASS] T4c interactive N matches baseline roles.conf byte-for-byte
+[PASS] T4d interactive N creates no .claude.json
+[PASS] T4e interactive EOF exit 0
+[PASS] T4f interactive EOF matches baseline roles.conf byte-for-byte
+[PASS] T4g interactive EOF creates no .claude.json
+[PASS] T5a interactive y + root + db exit 0
+[PASS] T5b interactive y wrote rag_harness_root
+[PASS] T5c interactive y wrote rag_db_path
+[PASS] T5d interactive y created .claude.json
+[PASS] T5e interactive y created .codex/config.toml
+[PASS] T6a --dry-run exit 0
+[PASS] T6b --dry-run tree snapshot identical before/after
+[PASS] T6c --dry-run previews git clone
+[PASS] T6d --dry-run previews rag_harness_root
+[PASS] T6e --dry-run previews rag_db_path
+[PASS] T6f --dry-run previews MCP created
+[PASS] T6g non-RAG --dry-run exit 0
+[PASS] T6h non-RAG --dry-run omits rag_harness_root
+[PASS] T7a --backup install exit 0
+[PASS] T7b .claude.json backup created
+[PASS] T7c config.toml backup created
+[PASS] T7d updated .claude.json keeps other fields and servers
+[PASS] T7e updated config.toml keeps user comment
+[PASS] T7f updated config.toml keeps other server
+[PASS] T8a idempotent second install exit 0
+[PASS] T8b idempotent config unchanged
+[PASS] T8c idempotent agy mcp unchanged
+[PASS] T8d idempotent claude mcp unchanged
+[PASS] T8e idempotent codex mcp unchanged
+[PASS] T8f agy json bytes unchanged
+[PASS] T8g claude json bytes unchanged
+[PASS] T8h codex toml bytes unchanged
+[PASS] T9a --status RAG enabled exit 0
+[PASS] T9b --status shows RAG integration header
+[PASS] T9c --status shows rag_harness_root
+[PASS] T9d --status shows rag_db_path
+[PASS] T9e --status shows harness: ok
+[PASS] T9f --status shows claude mcp unchanged
+[PASS] T9g --status shows codex mcp unchanged
+[PASS] T9h --status non-RAG exit 0
+[PASS] T9i --status non-RAG omits RAG section
+[PASS] T10a corrupt JSON pre-flight aborts with exit 2
+[PASS] T10b corrupt JSON untouched
+[PASS] T10c pre-flight prevented git clone
+[PASS] T10d pre-flight prevented roles.conf write
+[PASS] T10e pre-flight prevented claude skill symlinks
+[PASS] T10f pre-flight prevented agy skill symlinks
+[PASS] T10g pre-flight prevented codex mcp config
+[PASS] T11a uninstall.sh on RAG config exit 0
+[PASS] T11b uninstall removed roles.conf
+[PASS] T11c uninstall removed claude skill symlink
+[PASS] T11d D3 preserved .claude.json
+[PASS] T11e D3 preserved agy mcp_config.json
+[PASS] T11f D3 preserved codex config.toml
+[PASS] T13a detected DB + Enter exit 0
+[PASS] T13b detected DB prompt shown
+[PASS] T13c detected DB + Enter writes rag_db_path
+[PASS] T13d detected DB + Enter creates .claude.json
+[PASS] T13e detected DB + none exit 0
+[PASS] T13f detected DB + none leaves rag_db_path unset
+[PASS] T13g detected DB + none creates no .claude.json
+[PASS] T13h detected DB + dash exit 0
+[PASS] T13i detected DB + dash leaves rag_db_path unset
+[PASS] T13j detected DB + dash creates no .claude.json
+[PASS] T13k no DB + Enter exit 0
+[PASS] T13l no DB shows rag_db_path unset prompt
+[PASS] T13m no DB + Enter leaves rag_db_path unset
+[PASS] T13n no DB + Enter creates no .claude.json
+[PASS] T13o no DB + Enter enters CLI mode
+[PASS] T13p space in root DB detect + Enter exit 0
+[PASS] T13q space in root writes rag_harness_root
+[PASS] T13r space in root writes rag_db_path
+[PASS] T13s space in root .claude.json valid
+[PASS] T13t space in root conflict N exit 1
+[PASS] T13u space in root stderr has quoted --backup rerun cmd
+[PASS] T13v space in root rerun cmd executes exit 0
+[PASS] T13w space in root rerun cmd sets rag_db_path
+[PASS] T14a roles.conf conflict interactive y exit 0
+[PASS] T14b conflict backup prompt shown
+[PASS] T14c roles.conf .bak.* created
+[PASS] T14d roles.conf backup preserves old content
+[PASS] T14e roles.conf updated with new agents
+[PASS] T14f symlink conflict interactive y exit 0
+[PASS] T14g symlink conflict .bak.* created
+[PASS] T14h symlink conflict backup preserves old file
+[PASS] T14i symlink conflict replaced with symlink
+[PASS] T14j symlink conflict points to skill dir
+[PASS] T14k conflict abort (N) exit 1
+[PASS] T14l conflict abort (N) old file unchanged
+[PASS] T14m conflict abort (N) creates no .bak
+[PASS] T14n conflict abort (N) stderr has --backup hint
+[PASS] T14o R4 rerun command from stderr executes exit 0
+[PASS] T14p R4 rerun created .bak.*
+[PASS] T14q R4 rerun wrote new roles.conf
+[PASS] T14r R4 rerun installed skill symlink
+[PASS] T14k conflict abort (maybe) exit 1
+[PASS] T14l conflict abort (maybe) old file unchanged
+[PASS] T14m conflict abort (maybe) creates no .bak
+[PASS] T14n conflict abort (maybe) stderr has --backup hint
+[PASS] T14k conflict abort (eof) exit 1
+[PASS] T14l conflict abort (eof) old file unchanged
+[PASS] T14m conflict abort (eof) creates no .bak
+[PASS] T14n conflict abort (eof) stderr has --backup hint
+[PASS] T14s non-interactive conflict exit 1
+[PASS] T14t non-interactive conflict old file unchanged
+[PASS] T14u non-interactive conflict stderr has --backup hint
+[PASS] T14v interactive --dry-run conflict (no --backup) exit 1
+[PASS] T14w interactive --dry-run conflict does not prompt backup
+[PASS] T14x interactive --dry-run conflict writes nothing
+[PASS] T14y interactive --dry-run --backup conflict exit 0
+[PASS] T14z interactive --dry-run --backup does not prompt
+[PASS] T14za interactive --dry-run --backup previews backup
+[PASS] T14zb interactive --dry-run --backup writes nothing
+[PASS] T15a CLI next-steps exit 0
+[PASS] T15b CLI next-steps has Next steps header
+[PASS] T15c CLI next-steps has --status
+[PASS] T15d CLI next-steps has rag.py rebuild
+[PASS] T15e CLI next-steps has full upgrade command
+[PASS] T15f MCP next-steps with custom 6-fn CLI agent exit 0
+[PASS] T15g MCP next-steps lists claude,codex
+[PASS] T15h MCP next-steps omits 6-fn CLI agent
+[PASS] T15i MCP next-steps has restart reminder
+[PASS] T15j 6-fn CLI agent uses CLI mode
+[PASS] T15k non-RAG next-steps exit 0
+[PASS] T15l non-RAG next-steps has --status
+[PASS] T15m non-RAG next-steps omits RAG sections
+[PASS] T15n RAG --dry-run exit 0
+[PASS] T15o RAG --dry-run omits Next steps header
+[PASS] T15p non-RAG --dry-run omits Next steps header
+[PASS] T16a zh-TW interactive DB detect + MCP exit 0
+[PASS] T16b zh-TW shows unified link prompt
+[PASS] T16c zh-TW shows detected rag_db_path prompt
+[PASS] T16d zh-TW shows next steps header and status
+[PASS] T16e zh-TW shows MCP done and restart
+[PASS] T16f zh-TW shows restart reminder
+[PASS] T16g zh-TW has no fallback install.* key
+[PASS] T16h zh-TW no-DB + conflict N exit 1
+[PASS] T16i zh-TW shows rag_db_path unset prompt
+[PASS] T16j zh-TW shows conflict_backup prompt
+[PASS] T16k zh-TW shows rerun_hint
+[PASS] T16l zh-TW conflict output has no fallback install.* key
+[PASS] T17a partial 'y' without newline before EOF exits 1
+[PASS] T17b partial 'y' EOF preserves existing config
+[PASS] T17c partial 'y' EOF prints --backup rerun hint
+[PASS] T17d CLI mode with space in harness root exits 0
+[PASS] T17e CLI index hint quotes full rag.py path with spaces
+[PASS] T18a --help lists --ac-root
+[PASS] T18b --help lists --ac-python
+[PASS] T18c --help lists --ac-config-dir
+[PASS] T18d --help lists --ac-local-config
+[PASS] T18e empty --ac-root returns exit 2
+[PASS] T18f empty --ac-root prints zh-TW error
+[PASS] T18e2 missing arg for --ac-root returns exit 2
+[PASS] T18f2 missing arg for --ac-root prints zh-TW error
+[PASS] T18e empty --ac-python returns exit 2
+[PASS] T18f empty --ac-python prints zh-TW error
+[PASS] T18e2 missing arg for --ac-python returns exit 2
+[PASS] T18f2 missing arg for --ac-python prints zh-TW error
+[PASS] T18e empty --ac-config-dir returns exit 2
+[PASS] T18f empty --ac-config-dir prints zh-TW error
+[PASS] T18e2 missing arg for --ac-config-dir returns exit 2
+[PASS] T18f2 missing arg for --ac-config-dir prints zh-TW error
+[PASS] T18e empty --ac-local-config returns exit 2
+[PASS] T18f empty --ac-local-config prints zh-TW error
+[PASS] T18e2 missing arg for --ac-local-config returns exit 2
+[PASS] T18f2 missing arg for --ac-local-config prints zh-TW error
+[PASS] T18g --ac-python without --ac-root returns exit 2
+[PASS] T18h --ac-python without --ac-root prints zh-TW error
+[PASS] T18g --ac-config-dir without --ac-root returns exit 2
+[PASS] T18h --ac-config-dir without --ac-root prints zh-TW error
+[PASS] T18g --ac-local-config without --ac-root returns exit 2
+[PASS] T18h --ac-local-config without --ac-root prints zh-TW error
+[PASS] T18i invalid --ac-root (relative/ac) returns exit 2
+[PASS] T18j invalid --ac-root (relative/ac) prints zh-TW error
+[PASS] T18i invalid --ac-root (-dash/ac) returns exit 2
+[PASS] T18j invalid --ac-root (-dash/ac) prints zh-TW error
+[PASS] T18i invalid --ac-root (/tmp/bad$dir) returns exit 2
+[PASS] T18j invalid --ac-root (/tmp/bad$dir) prints zh-TW error
+[PASS] T18i invalid --ac-root (/tmp/bad`id`/ac) returns exit 2
+[PASS] T18j invalid --ac-root (/tmp/bad`id`/ac) prints zh-TW error
+[PASS] T18i invalid --ac-root (/tmp/bad"ac) returns exit 2
+[PASS] T18j invalid --ac-root (/tmp/bad"ac) prints zh-TW error
+[PASS] T18i invalid --ac-root (/tmp/bad'ac) returns exit 2
+[PASS] T18j invalid --ac-root (/tmp/bad'ac) prints zh-TW error
+[PASS] T18i invalid --ac-root (/tmp/bad\ac) returns exit 2
+[PASS] T18j invalid --ac-root (/tmp/bad\ac) prints zh-TW error
+[PASS] T18i invalid --ac-root (/tmp/rebuild/../ok) returns exit 2
+[PASS] T18j invalid --ac-root (/tmp/rebuild/../ok) prints zh-TW error
+[PASS] T18i invalid --ac-root (/tmp/reconcile/ac) returns exit 2
+[PASS] T18j invalid --ac-root (/tmp/reconcile/ac) prints zh-TW error
+[PASS] T18i invalid --ac-root (/tmp/ac-index/dir) returns exit 2
+[PASS] T18j invalid --ac-root (/tmp/ac-index/dir) prints zh-TW error
+[PASS] T18i invalid --ac-root (/tmp/worker/ac) returns exit 2
+[PASS] T18j invalid --ac-root (/tmp/worker/ac) prints zh-TW error
+[PASS] T18k failed --ac-* validations write no roles.conf
+[PASS] T18l non-interactive --ac-* install exit 0
+[PASS] T18m roles.conf ac_root normalized
+[PASS] T18n roles.conf ac_python normalized
+[PASS] T18o roles.conf ac_config_dir
+[PASS] T18p roles.conf ac_local_config
+[PASS] T18q idempotent rerun with --link exit 0
+[PASS] T18r idempotent rerun reports config unchanged
+[PASS] T18s idempotent rerun preserves ac_root
+[PASS] T18t idempotent rerun preserves ac_python
+[PASS] T18u rerun with --ac-python override exit 0
+[PASS] T18v rerun preserves ac_root
+[PASS] T18w rerun updates ac_python
+[PASS] T18x rerun preserves ac_config_dir
+[PASS] T18y rerun preserves ac_local_config
+[PASS] T18z --status with ac_* exit 0
+[PASS] T18aa --status shows agent-context header
+[PASS] T18ab --status shows ac_root
+[PASS] T18ac --status shows ac_python
+[PASS] T18ad --status shows ac_config_dir
+[PASS] T18ae --status shows ac_local_config
+[PASS] T18af --status without ac_* omits agent-context
+[PASS] T18ag --dry-run with ac_* exit 0
+[PASS] T18ah --dry-run shows ac_root
+[PASS] T18ai --dry-run shows ac_python
+[PASS] T18aj --dry-run shows ac_config_dir
+[PASS] T18ak --dry-run shows ac_local_config
+[PASS] T18al non-AC --dry-run omits ac_root
+[PASS] T18am --ac-* conflict without --backup exit 1
+[PASS] T18an conflict stderr rerun cmd includes --ac-root
+[PASS] T18ao --ac-* conflict rerun cmd executes exit 0
+[PASS] T18ap --ac-* conflict rerun writes ac_root
+[PASS] T18aq --ac-* conflict rerun writes ac_python
+[PASS] T19a default rag repo url --dry-run exit 0
+[PASS] T19b default rag repo url --dry-run clones rag-harness.git
+[PASS] T19c default rag repo url --dry-run omits old ai-harness.git
+[PASS] T19d default rag repo url --dry-run does not create target dir
+[PASS] T19e explicit --rag-repo-url --dry-run exit 0
+[PASS] T19f explicit --rag-repo-url --dry-run uses override URL
+[PASS] T19g explicit --rag-repo-url --dry-run omits default URL
+[PASS] T20a install --ac-* with Windows C:/ and C:\ paths exit 0
+[PASS] T20b ac_root normalized to /c/...
+[PASS] T20c ac_python normalized to /c/...
+[PASS] T20d ac_config_dir normalized to /c/...
+[PASS] T20e ac_local_config normalized to /c/...
+[PASS] T20f --dry-run --with-rag with Windows drive paths exit 0
+[PASS] T20g --dry-run normalizes rag_harness_root to /c/...
+[PASS] T20h --dry-run normalizes rag_db_path to /c/...
+[PASS] T20i --dry-run normalizes rag_repo_url to /c/...
+[PASS] T20j --dry-run never corrupts C:/ to /C:/
+[PASS] T20k non-drive --with-rag (/tmp/bad\rag) with backslash rejected exit 2
+[PASS] T20k non-drive --with-rag (foo\bar) with backslash rejected exit 2
+[PASS] T20l non-drive --rag-repo-url with backslash rejected exit 2
+[PASS] T12a real HOME untouched
+Summary: 290 passed, 0 failed (EXPECTED=290)
+[PASS] T0.1 tests/test-ac-installer.sh contains no here-doc/here-string
+[PASS] T0.2 install.sh passes bash -n
+[PASS] T1.1 --ac-root + --ac-python (no --with-rag) exits 0
+[PASS] T1.2 agy mcp_config.json created
+[PASS] T1.3 claude .claude.json created
+[PASS] T1.4 codex config.toml created
+[PASS] T1.5 roles.conf rag_harness_root unset
+[PASS] T1.6 agy and claude JSON entries exact without --trust-process-cwd-for
+[PASS] T1.7 codex TOML has [mcp_servers.agent-context]
+[PASS] T1.8 codex TOML has ac_python command
+[PASS] T1.9 codex TOML has PYTHONPATH
+[PASS] T1.10 codex TOML forbids --trust-process-cwd-for
+[PASS] T2.1 --dry-run exits 0
+[PASS] T2.2 --dry-run writes zero files
+[PASS] T2.3 --dry-run previews agy ac-mcp created
+[PASS] T2.4 --dry-run previews claude ac-mcp created
+[PASS] T2.5 --dry-run previews codex ac-mcp created
+[PASS] T3.1 idempotent rerun exits 0
+[PASS] T3.2 idempotent agy unchanged
+[PASS] T3.3 idempotent claude unchanged
+[PASS] T3.4 idempotent codex unchanged
+[PASS] T3.5 agy SHA-256 unchanged
+[PASS] T3.6 claude SHA-256 unchanged
+[PASS] T3.7 codex SHA-256 unchanged
+[PASS] T3.8 roles.conf SHA-256 unchanged
+[PASS] T4.1 --backup install exits 0
+[PASS] T4.2 .claude.json backup created
+[PASS] T4.3 config.toml backup created
+[PASS] T4.4 .claude.json backup SHA-256 matches original
+[PASS] T4.5 config.toml backup SHA-256 matches original
+[PASS] T4.6 updated .claude.json preserves keep-srv
+[PASS] T4.7 updated config.toml preserves comment
+[PASS] T4.8 updated config.toml preserves keep-toml
+[PASS] T4.9 --backup on conflicting agent-context exits 0
+[PASS] T4.10 --backup created second .claude.json backup
+[PASS] T4.11 .claude.json updated from previous hash
+[PASS] T4.12 updated .claude.json keeps keep-srv and updates agent-context
+[PASS] T5.1 initial RAG-only install exits 0
+[PASS] T5.2 adding AC alongside RAG exits 0
+[PASS] T5.3 dual MCP coexistence verified in agy and claude JSON
+[PASS] T5.4 codex TOML keeps ai-harness-rag
+[PASS] T5.5 codex TOML adds agent-context
+[PASS] T5.6 AC-only install with pre-existing ai-harness-rag exits 0
+[PASS] T5.7 AC-only preserves ai-harness-rag in .claude.json
+[PASS] T5.8 AC-only preserves ai-harness-rag in codex config.toml
+[PASS] T5.9 AC-only adds agent-context in codex config.toml
+[PASS] T6.1 --status (dual RAG+AC, clean) exits 0
+[PASS] T6.2 --status writes zero files in home
+[PASS] T6.3 --status shows RAG claude unchanged
+[PASS] T6.4 --status shows AC agy unchanged
+[PASS] T6.5 --status shows AC claude unchanged
+[PASS] T6.6 --status shows AC codex unchanged
+[PASS] T6.7 --status shows index: clean
+[PASS] T6.8 doctor invoked with PYTHONPATH=<ac_root>/src
+[PASS] T6.9 doctor invoked with -B -m agent_context.cli doctor --config-dir ... --json
+[PASS] T6.10 --status (stale) exits 0
+[PASS] T6.11 --status shows index: stale
+[PASS] T6.12 --status stale shows reconcile/rebuild hint
+[PASS] T6.13 --status (unavailable) exits 0
+[PASS] T6.14 --status shows index: unavailable
+[PASS] T6.15 --status unavailable shows reconcile/rebuild hint
+[PASS] T6.16 --status (doctor failure) still exits 0
+[PASS] T6.17 --status (doctor failure) shows unknown
+[PASS] T6.18 --status (zh-TW failure) shows reconcile/rebuild hint
+[PASS] T6.19 --status (doctor timeout) still exits 0
+[PASS] T6.20 --status (doctor timeout) shows timeout
+[PASS] T6.21 --status (doctor timeout) shows reconcile/rebuild hint
+[PASS] T6.24 --status (clean + discovery.new) exits 0
+[PASS] T6.25 --status (clean + discovery.new) does not claim index: clean
+[PASS] T6.26 --status (clean + discovery.new) shows stale/needs_reconcile
+[PASS] T6.27 --status (clean + discovery.new) shows reconcile/rebuild hint
+[PASS] T6.28 --status (clean + discovery.complete=false) exits 0
+[PASS] T6.29 --status (clean + discovery.complete=false) does not claim index: clean
+[PASS] T6.30 --status (clean + discovery.complete=false) shows stale/needs_reconcile
+[PASS] T6.31 --status (clean + discovery.complete=false) shows reconcile/rebuild hint
+[PASS] T6.32 --status (clean + suggestions non-empty) exits 0
+[PASS] T6.33 --status (clean + suggestions non-empty) does not claim index: clean
+[PASS] T6.34 --status (clean + suggestions non-empty) shows stale/needs_reconcile
+[PASS] T6.35 --status (clean + suggestions non-empty) shows reconcile/rebuild hint
+[PASS] T6.36 --status (clean + pending.incremental_work>0) exits 0
+[PASS] T6.37 --status (clean + pending.incremental_work>0) does not claim index: clean
+[PASS] T6.38 --status (clean + pending.incremental_work>0) shows stale/needs_reconcile
+[PASS] T6.39 --status (clean + pending.incremental_work>0) shows reconcile/rebuild hint
+[PASS] T6.40 --status (clean + complete discovery + empty suggestions + zero pending) exits 0
+[PASS] T6.41 --status (real clean) shows index: clean
+[PASS] T6.42 --status (real clean) omits reconcile/rebuild hint
+[PASS] T6.43 --status (clean + discovery.error) exits 0
+[PASS] T6.44 --status (clean + discovery.error) does not claim index: clean
+[PASS] T6.45 --status (clean + discovery.error) shows reconcile/rebuild hint
+[PASS] T6.22 --status without ac_root exits 0
+[PASS] T6.23 --status without ac_root omits AC output
+[PASS] T7.1 pre-flight conflict without --backup aborts exit 4
+[PASS] T7.2 conflicting .claude.json untouched
+[PASS] T7.3 pre-flight prevented agy mcp_config.json
+[PASS] T7.4 pre-flight prevented codex config.toml
+[PASS] T7.5 pre-flight prevented roles.conf
+[PASS] T7.6 pre-flight prevented skill symlinks
+[PASS] T7.7 pre-flight prevented rag git clone
+[PASS] T8.1 uninstall.sh --yes --purge-config exits 0
+[PASS] T8.2 uninstall removed roles.conf
+[PASS] T8.3 uninstall removed claude skill symlink
+[PASS] T8.4 uninstall preserved agy mcp_config.json SHA-256
+[PASS] T8.5 uninstall preserved claude .claude.json SHA-256
+[PASS] T8.6 uninstall preserved codex config.toml SHA-256
+[PASS] T9.1 real HOME untouched
+Summary: 105 passed, 0 failed (EXPECTED=105)
+OK: agent-neutrality check passed (12 targets checked, 1 exempted by file allowlist)
