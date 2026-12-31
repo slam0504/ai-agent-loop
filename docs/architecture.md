@@ -104,7 +104,25 @@ sequenceDiagram
    - 拒絕任何含 `rebuild`、`reconcile`、`index`、`worker`、`--trust-process-cwd-for`、單引號或 `..` 路徑穿越的設定值。
    - `agent-context workflow` 在 CLI 入口前置分流，嚴格禁止匯入寫入與同步模組（`store.sync`、`store.writer`、`pipeline`、`adapters`、`runtime.coordinator`、`inventory`、`hooks`、`mcp`），僅以 SQLite `mode=ro`、`query_only=ON` 開啟快照。
 4. **冷啟動 MCP 隔離**：當 RAG 與本機記憶皆未啟用（且未設 `WORKFLOW_DISABLE_MCP_ISOLATION=1`）時，調度器會自動為 `claude` 加上 `--strict-mcp-config`、為 `codex` 加上 `--ignore-user-config`（`codex` 亦固定帶 `--ephemeral`），避免外部未受控設定干擾唯讀審查。
-5. **1-Agent 防自我審查**：即使只安裝單一 Agent，也絕不在同一對話內自我規劃／自我審查；具備無頭唯讀 CLI 的 Agent（`claude`、`codex`）採 `external-cli` 另起乾淨行程，尚未驗證無頭唯讀 CLI 的 Agent（`agy`）則走 `host-subtask`（回傳 **exit `5`** 並保留完整 prompt 檔，由 Host 另開獨立唯讀子任務執行）。
+5. **1-Agent 防自我審查**：即使只安裝單一 Agent，也絕不在同一對話內自我規劃／自我審查；具備無頭唯讀 CLI 的 Agent（`claude`、`codex`、`pi` `external-cli`）另起乾淨唯讀行程，採 `host-subtask` 的 Agent（如 `agy` 或選擇 `host-subtask` 模式的 `pi`）則回傳 **exit `5`** 並保留完整 prompt 檔，由 Host 另開獨立唯讀子任務執行。
+
+### Pi（`pi`）雙隔離模式、MCP 判定與降級預取契約
+
+1. **雙隔離模式與唯讀邊界**：
+   - **`external-cli`**：調度器以 `pi -p --no-session --tools read,grep,find,ls [--model <provider>/<model>]` 啟動獨立唯讀行程，並受 `wf_validate_readonly_cmd` 嚴格白名單保護——必須同時帶有 `--no-session` 與 `--tools`（值限 `{read,grep,find,ls}` 非空子集），嚴禁 `bash`、`write`、`edit`、重複 `--tools`、`--tools=` 異形寫法、未知旗標及 `-c`/`--continue`/`-r`/`--resume`/`--session` 等續接旗標。
+   - **`host-subtask`**：回傳 **exit `5`** 並保留 prompt 檔，提示宿主搭配 `pi-subagents` 開啟獨立唯讀子任務（嚴禁於同一實作對話自我審查）。
+2. **`wf_pi_mcp_available` 五段判定（先符合者先決，輸出 `0|1`）**：
+   1. 環境變數 `WORKFLOW_PI_MCP_AVAILABLE=0|1` 覆寫。
+   2. `~/.pi/agent/mcp.json`（`.pi/agent/mcp.json`，JSON `{"mcpServers": {...}}`）不存在 → `0`。
+   3. `~/.pi/agent/settings.json` 明確停用 MCP adapter → `0`（停用訊號優先於檔案存在，即使 `extensions/` 中檔案仍在亦判 `0`）。
+   4. `settings.json` 的 `packages` 或 `extensions/` 含 MCP adapter → `1`。
+   5. 其餘（未知／解析失敗）→ `0`（fail-closed 走降級預取）。
+3. **無 MCP 降級預取契約**：
+   - 因唯讀 Pi 無 `bash` 工具，當 `wf_pi_mcp_available` 判為 `0` 時，由 `wf-dispatch.sh` 於呼叫 `pi` 前預先執行唯讀的 `tw_adapter.py` 與 `agent-context workflow` 檢索，並將結果以只讀上下文區塊注入 prompt（以參數陣列傳遞，禁止字串拼接進 shell）。
+   - 角色參數對齊：`explorer`、`planner` 與 `swarm`（映射 `explorer`）傳 `--text <query>`；`auditor` 與 `reviewer`（映射 `auditor`）僅傳 `--report <file>`（絕不傳 `--text`；若無可用 `--report` 檔則跳過預取並注入明確警告區塊）。
+   - 預取失敗（非零 exit／逾時）時改注入「預取失敗」區塊與錯誤摘要，不中止派工，且預取命令本身絕不啟用任何寫回選項。
+4. **未驗證限制揭露**：
+   - 本機僅以 mock CLI、fixture 與 Node v26 完成離線驗證；真實 Pi CLI 旗標、`settings.json` schema、真實 Pi 載入器與 `pi-subagents` 實機整合相容性**尚未於真實 Pi 環境驗證**。
 
 ---
 
@@ -168,7 +186,7 @@ flowchart LR
 ```
 
 - **外圈是「嚴格把關的慢知識」**：需要經過 `W001`–`W008` 守門與人工核准，確保進入團隊共享索引的每一條決策都可信、可追蹤、防竄改。
-- **內圈是「低摩擦的快記憶」**：日常寫檔與切換對話時由 Claude Hooks 自動排程背景索引（其他 Agent 則可定時或手動執行 `agent-context reconcile`），不中斷開發節奏，卻能在下次跨專案開工時立刻查回上下文。
+- **內圈是「低摩擦的快記憶」**：日常寫檔與切換對話時由 Claude Hooks 或 Pi Extension（`~/.pi/agent/extensions/agent-context-sync.ts`，首行標記 `// managed-by: agent-context`，背景非阻塞執行 `agent-context reconcile` 並於 `WORKFLOW_READONLY=1` 或 `--no-session` 時跳過）自動排程背景索引（其他 Agent 則可定時或手動執行 `agent-context reconcile`），不中斷開發節奏，卻能在下次跨專案開工時立刻查回上下文。
 
 ### 睡眠蒸餾閉環（慢思考推演回流快直覺）
 
@@ -274,6 +292,6 @@ flowchart LR
 - `64`：CLI 用法錯誤（未知子命令、互斥參數衝突或對 `agent-context workflow` 呼叫 `sentinel`）。
 - 註：
   - `metrics/runner.py` 採用標準 `argparse`，對 JSON 解析錯誤與參數用法錯誤皆回傳 exit `2`（空樣本與指標未達門檻仍回傳 exit `1`）。
-  - `wf-dispatch.sh` 遇 `readonly_cli=unverified`（如 `agy`）切換 `host-subtask` 隔離時額外回傳 `5`。
+  - `wf-dispatch.sh` 切換 `host-subtask` 隔離時（例如 `agy` 或採 `host-subtask` 模式的 `pi` 搭配 `pi-subagents`）額外回傳 `5`。
 
 下一步：前往 [完整安裝與多 Agent 配置指南](installation.md) 完成基礎環境建置。

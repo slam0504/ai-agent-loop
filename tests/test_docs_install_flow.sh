@@ -67,10 +67,45 @@ check_doc_file() {
   # 7. kev-harness root .venv initialization steps
   assert_contains "$file_path" "uv venv --python python3.13 .venv" "kev-harness root uv venv init"
   assert_contains "$file_path" "uv sync --extra dev" "kev-harness root uv sync dev"
+
+  # 8. Pi (pi) shared adapter & unverified limits contract
+  assert_contains "$file_path" "--agents" "--agents flag"
+  assert_contains "$file_path" "--pi-family" "--pi-family flag"
+  assert_contains "$file_path" "--pi-tier-high" "--pi-tier-high flag"
+  assert_contains "$file_path" "--pi-tier-fast" "--pi-tier-fast flag"
+  assert_contains "$file_path" "--pi-tier-lite" "--pi-tier-lite flag"
+  assert_contains "$file_path" "WORKFLOW_PI_FAMILY" "WORKFLOW_PI_FAMILY env"
+  assert_contains "$file_path" "WORKFLOW_PI_MCP_AVAILABLE" "WORKFLOW_PI_MCP_AVAILABLE env"
+  assert_contains "$file_path" ".pi/agent/mcp.json" "Pi MCP config path"
+  assert_contains "$file_path" "rag-harness-router" "Pi skill symlink name"
+  assert_contains "$file_path" "agent-context-sync.ts" "Pi extension filename"
+  assert_contains "$file_path" "pi-subagents" "Pi host-subtask pi-subagents"
+  assert_contains "$file_path" "尚未於真實 Pi 環境驗證" "Pi unverified real environment disclosure"
+}
+
+check_pi_install_doc() {
+  local file_path="$1"
+
+  assert_contains "$file_path" "pi_family" "roles.conf pi_family"
+  assert_contains "$file_path" "pi_tier_high" "roles.conf pi_tier_high"
+  assert_contains "$file_path" "pi_tier_fast" "roles.conf pi_tier_fast"
+  assert_contains "$file_path" "pi_tier_lite" "roles.conf pi_tier_lite"
+  assert_contains "$file_path" "WORKFLOW_PI_TIER_HIGH" "WORKFLOW_PI_TIER_HIGH env"
+  assert_contains "$file_path" "WORKFLOW_PI_TIER_FAST" "WORKFLOW_PI_TIER_FAST env"
+  assert_contains "$file_path" "WORKFLOW_PI_TIER_LITE" "WORKFLOW_PI_TIER_LITE env"
+  assert_contains "$file_path" ".pi/agent/skills" "Pi skills subdir"
+  assert_contains "$file_path" "mcpServers" "Pi MCP JSON root key"
+  assert_contains "$file_path" "// managed-by: agent-context" "Pi extension managed marker"
+  assert_contains "$file_path" "WORKFLOW_READONLY=1" "Pi extension readonly guard"
+  assert_contains "$file_path" "--no-session" "Pi no-session guard"
+  assert_contains "$file_path" "external-cli" "Pi external-cli isolation mode"
+  assert_contains "$file_path" "host-subtask" "Pi host-subtask isolation mode"
+  assert_contains "$file_path" "read_mcp_db" "rag-harness read_mcp_db Pi detection"
 }
 
 check_doc_file "$README_FILE"
 check_doc_file "$INSTALL_DOC"
+check_pi_install_doc "$INSTALL_DOC"
 
 if [ "$FAIL_COUNT" -ne 0 ]; then
   printf '[FAIL] %d assertion(s) failed.\n' "$FAIL_COUNT" >&2

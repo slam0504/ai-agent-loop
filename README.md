@@ -11,7 +11,7 @@
 - [x] 強制透過獨立唯讀行程或獨立子任務執行規劃與審計，防止同對話自我審查
 - [x] 整合 BDD 紅燈規格追溯與 Git Worktree 隔離開發，在合併前執行 L0 確定性閘門檢查（含 `l0-triage.py` 動態分流與 `l0-circuit-breaker.py` 3 次連敗唯讀熔斷建議）
 - [x] 支援開發結案後的雙層回饋閉環：外圈經 `rag_queue.py`（`list|show|approve --confirm|reject|repair-index`）人工核准並原子重建多語料索引，內圈經 `memory_lifecycle.cli` 唯讀偵測過期／衝突並萃取 `W001`–`W008` 草稿候選
-- [x] 內建 Antigravity（AGY）、Claude Code 與 Codex 三種 Agent 適配，支援 3-Agent、2-Agent 與 1-Agent 配置並可透過 `agents.d/` 擴充
+- [x] 內建 Antigravity（AGY）、Claude Code、Codex 與 Pi（`pi`）四種 Agent 適配，支援 4/3/2/1-Agent 配置並可透過 `agents.d/` 擴充（`pi` 支援 `external-cli` 與 `host-subtask`／`pi-subagents` 雙隔離模式，於 `agent-context` `--with-hooks` 下安裝 `~/.pi/agent/extensions/agent-context-sync.ts`；目前僅以 mock CLI、fixture 與 Node v26 離線驗證，真實 Pi CLI 旗標、`settings.json` schema、真實 Pi 載入器與 `pi-subagents` 實機整合相容性尚未於真實 Pi 環境驗證）
 - [x] 整合統一唯讀控制面與離線認知儀表板 [`scripts/loop-ctl.sh`](scripts/loop-ctl.sh)（`status|doctor|pending|dashboard`、`--no-link`、`--json`、`--out .scratch/dash.html`；自動探測 `~/.local/share/rag-harness/staging` 預設暫存目錄並受 `LOOP_CTL_DISABLE_SIBLING_AUTODISCOVER=1` 隔離，且支援 Wave 2 唯讀校準遙測 `calibration_telemetry`：`available | unavailable | public_forced | unknown | standalone`，採固定 `dir_fd` + `O_NOFOLLOW` 與 1 MiB 上限）與 `pre-audit-pending.sh` 非阻擋四態浮出（`N | 0 | unavailable | unknown (<reason>)`）
 - [ ] 線上開放 L1 快直覺正式流量（Wave 2 離線鏈路已於 M11–M14 落地：`--save-shadow-observations` -> `.private/`、`export_kevh.py` 蒸餾橋接與 `bridge_import.py` 零洩漏切分，`mcts-dual-system` 已補齊 `active` 模式執行期強制晉升閘門 `--promotion-report` 與 `ShadowGate.assert_active_promotion()`；線上正式流量仍受 `shadow_only: true`、`assert_l1()`（僅限 `WF-01/03/08/12/15`）、`KevhRedlineGuard` 與 `ECE <= 0.05` 校準門檻鎖定，待真實流量校準與回滾驗證後才開放）
 
@@ -68,12 +68,15 @@
 - Python 3.9+（純標準函式庫，供 `rag-harness` 與 `workflow` 腳本執行）
 - Python 3.13+（供 `agent-context-mcp-server` 與 `kev-harness` 建立獨立 `.venv`）
 - 支援 FTS5 模組的 SQLite 3（隨 Python 3.9+／3.13+ 內建）
-- 至少安裝 1 套支援的 AI Agent CLI（`agy`、`claude` 或 `codex`）
+- 至少安裝 1 套支援的 AI Agent CLI（`agy`、`claude`、`codex` 或 `pi`）
 - 選用 `kev-harness` 時：macOS（Apple Silicon arm64，供 MLX 推論與 `sandbox-exec` 網路隔離使用）、Node.js 26、`uv` 與 `npm`
 
 ### 安裝步驟
 
-假設將四個專案 clone 到同一個工作目錄（例如 `~/dev`），並以同時啟用 `agy,claude,codex` 為例；若只使用其中一或兩套 Agent，請調整 `--agents` 參數。請務必依序安裝兩個知識層，再安裝 `workflow`，最後視需求安裝選用的 `kev-harness`。
+假設將四個專案 clone 到同一個工作目錄（例如 `~/dev`），並以同時啟用 `agy,claude,codex` 為例；若只使用其中一或兩套 Agent（或加入 `pi` 進行混搭，如 `--agents agy,claude,codex,pi` 或單獨 `--agents pi`），請調整 `--agents` 參數。請務必依序安裝兩個知識層，再安裝 `workflow`，最後視需求安裝選用的 `kev-harness`。
+
+> [!NOTE]
+> **Pi（`pi`）實機驗證範圍說明**：`pi` 適配的安裝、MCP 註冊（`~/.pi/agent/mcp.json`）、`agent-context-sync.ts` Extension Hooks、Skill 連結（`~/.pi/agent/skills/rag-harness-router`）與 `wf-dispatch.sh` 降級預取目前以 mock CLI、fixture 與 Node v26 完成離線驗證；真實 Pi CLI 旗標、`settings.json` schema、真實 Pi 載入器與 `pi-subagents` 實機整合相容性**尚未於真實 Pi 環境驗證**。
 
 #### 統一互動式與非互動式串接模式
 
@@ -102,7 +105,7 @@ git clone https://github.com/slam0504/kev-harness.git
 
 #### 2. 安裝與初始化 `rag-harness`
 
-先以內建 starter 範例建立 SQLite FTS5 索引（預設寫入 `~/.local/share/rag-harness/rag.sqlite`），再透過 `rag-harness/setup/install.sh` 建立通用 Router Skill symlink 並驗證入口完整性（互動執行會提問 `是否串接其他工具（是／否）`；非互動串接請加上 `--link --non-interactive`，獨立運作則可加 `--no-link`）：
+先以內建 starter 範例建立 SQLite FTS5 索引（預設寫入 `~/.local/share/rag-harness/rag.sqlite`），再透過 `rag-harness/setup/install.sh` 建立通用 Router Skill symlink（含 `~/.claude/skills/rag-harness-router`、`~/.agents/skills/rag-harness-router` 與 `~/.pi/agent/skills/rag-harness-router`）並驗證入口完整性（互動執行會提問 `是否串接其他工具（是／否）`；非互動串接請加上 `--link --non-interactive`，獨立運作則可加 `--no-link`）：
 
 ```bash
 cd ~/dev/rag-harness
@@ -113,7 +116,7 @@ bash setup/install.sh --check
 
 #### 3. 安裝與初始化 `agent-context-mcp-server`
 
-透過 `agent-context-mcp-server/install.sh` 建立獨立的 Python 3.13+ `.venv`、產生 `~/.config/agent-context/sources.local.yaml`、執行初次索引重建並註冊 MCP（使用 Claude Code 時建議保留 `--with-hooks` 以啟用背景增量同步）。互動模式可依提示決定是否串接，非互動／CI 環境欲啟用串接請加 `--link`（未加 `--link` 的 `--non-interactive` 預設為獨立運作，也可明確傳入 `--no-link`）：
+透過 `agent-context-mcp-server/install.sh` 建立獨立的 Python 3.13+ `.venv`、產生 `~/.config/agent-context/sources.local.yaml`、執行初次索引重建並註冊 MCP（使用 Claude Code 或 Pi 時建議保留 `--with-hooks`：Claude 寫入 `~/.claude/settings.json`，Pi 安裝 `~/.pi/agent/extensions/agent-context-sync.ts` 與註冊 `~/.pi/agent/mcp.json`）。互動模式可依提示決定是否串接，非互動／CI 環境欲啟用串接請加 `--link`（未加 `--link` 的 `--non-interactive` 預設為獨立運作，也可明確傳入 `--no-link`）：
 
 ```bash
 cd ~/dev/agent-context-mcp-server
@@ -127,7 +130,7 @@ cd ~/dev/agent-context-mcp-server
 
 #### 4. 安裝 `workflow` 並完成三方串接
 
-執行 `workflow/install.sh` 時，若於互動模式選「是」或於非互動模式傳入 `--link`，會自動依序偵測既有 `roles.conf`、MCP 設定、`rag.sqlite` 與 `sources.local.yaml` 填入預設值；若傳入 `--no-link`（或未帶串接旗標的 `--non-interactive`）則以獨立運作模式安裝。需手動指定或覆寫路徑時，可搭配 `--with-rag`、`--rag-db` 與一致的 `--ac-*` 旗標（特別是 `--ac-config-dir` 與 `--ac-local-config`，避免兩邊產生的 MCP `args` 不一致而觸發 exit `4` 衝突）：
+執行 `workflow/install.sh` 時，若於互動模式選「是」或於非互動模式傳入 `--link`，會自動依序偵測既有 `roles.conf`、MCP 設定、`rag.sqlite` 與 `sources.local.yaml` 填入預設值；若傳入 `--no-link`（或未帶串接旗標的 `--non-interactive`）則以獨立運作模式安裝。若納入 `pi`，可指定 `--pi-family <claude|openai|gemini|custom>` 與 `--pi-tier-high`／`--pi-tier-fast`／`--pi-tier-lite <provider/model>`（或透過互動選取設定）。需手動指定或覆寫路徑時，可搭配 `--with-rag`、`--rag-db` 與一致的 `--ac-*` 旗標（特別是 `--ac-config-dir` 與 `--ac-local-config`，避免兩邊產生的 MCP `args` 不一致而觸發 exit `4` 衝突）：
 
 ```bash
 cd ~/dev/workflow
@@ -260,6 +263,9 @@ python3 ~/dev/rag-harness/setup/rag-lib/teamwork/tw_adapter.py explorer \
 | `WORKFLOW_AC_CONFIG_DIR` | 否 | 覆寫 `roles.conf` 的 `ac_config_dir` 目錄路徑 | `agent-context-mcp-server/config` 目錄絕對路徑 |
 | `WORKFLOW_AC_LOCAL_CONFIG` | 否 | 覆寫 `roles.conf` 的 `ac_local_config` 設定檔路徑 | 安裝時產生的本機設定檔（預設 `~/.config/agent-context/sources.local.yaml`） |
 | `WORKFLOW_LANG` | 否 | 覆寫 `workflow` CLI 顯示語系（`zh-TW` 或 `en`） | 依執行環境或使用者偏好指定 |
+| `WORKFLOW_PI_FAMILY` | 否 | 覆寫 `roles.conf` 的 `pi_family`（`claude`、`openai`、`gemini`、`custom`） | 依 Pi 模型家族偏好指定 |
+| `WORKFLOW_PI_TIER_HIGH` / `WORKFLOW_PI_TIER_FAST` / `WORKFLOW_PI_TIER_LITE` | 否 | 覆寫 `roles.conf` 的 `pi_tier_high`／`pi_tier_fast`／`pi_tier_lite`（格式 `<provider>/<model>`） | 依 Pi 各層級模型指定 |
+| `WORKFLOW_PI_MCP_AVAILABLE` | 否 | 設為 `0` 或 `1` 時覆寫 `wf_pi_mcp_available` 五段判定結果 | 除錯或強制切換 Pi MCP／預取降級路徑時設定 |
 | `WORKFLOW_DISABLE_MCP_ISOLATION` | 否 | 設為 `1` 時停用未啟用 RAG／AC 下的冷啟動 MCP 隔離 | 需保留外部 CLI 自訂 MCP 時手動設為 `1` |
 | `PYTHONDONTWRITEBYTECODE` | 條件必填 | 執行 `ac_trace.py` 時設為 `1`，避免產生 `__pycache__` 破壞乾淨工作目錄檢查 | 執行 `bdd-acceptance/tools/ac_trace.py` 前於指令環境設為 `1` |
 | `KEV_HARNESS_PRIVATE_DIR` | 否 | 指定 `kev-harness` 本機私密掛載目錄；設為空字串 `""` 時強制純公開模式；未設定時自動偵測 `.private/` | 依公開／私密模式需求設定 |

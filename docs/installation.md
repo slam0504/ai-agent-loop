@@ -12,10 +12,12 @@
 | Git | 2.x（支援 `git switch` 與 `worktree`） | `git-branch-workflow` 分支／worktree 與 commit trailer |
 | Python（系統） | 3.9+（純標準函式庫） | 執行 `rag-harness`、`tw_adapter.py`、`bdd-acceptance` 與 L0 閘門 |
 | Python（獨立 venv） | **3.13+**（含 `pip`、`venv`、SQLite FTS5） | 專供 `agent-context-mcp-server`（不可指向 `/usr/bin/python3`） |
-| AI Agent CLI | 至少安裝 1 套（`agy`、`claude`、`codex`） | 擔任 `host`、`planner`、`auditor`、`reviewer` 角色 |
+| AI Agent CLI | 至少安裝 1 套（`agy`、`claude`、`codex`、`pi`） | 擔任 `host`、`planner`、`auditor`、`reviewer` 角色 |
 
 > [!NOTE]
-> `workflow` 與 `agent-context-mcp-server` 目前內建三個 Agent Adapter：`agy`（Antigravity）、`claude`（Claude Code）、`codex`（Codex）。如需接入其他 Agent，可在各自的 `agents.d/` 新增 Adapter 腳本。
+> `workflow` 與 `agent-context-mcp-server` 目前內建四個 Agent Adapter：`agy`（Antigravity）、`claude`（Claude Code）、`codex`（Codex）、`pi`（Pi）。如需接入其他 Agent，可在各自的 `agents.d/` 新增 Adapter 腳本。
+>
+> **Pi（`pi`）實機驗證範圍說明**：本機以 mock CLI、fixture 與 Node v26 完成離線驗證；真實 Pi CLI 旗標、`settings.json` schema、真實 Pi 載入器與 `pi-subagents` 實機整合相容性**尚未於真實 Pi 環境驗證**。
 
 ---
 
@@ -72,8 +74,9 @@ cd ~/dev/rag-harness
 bash setup/install.sh --init --example
 
 # 2. 建立通用 Router Skill symlink：
-#    ~/.claude/skills/rag-harness-router 與 ~/.agents/skills/rag-harness-router
-#    （互動執行會提問「是否串接其他工具（是／否）」；非互動串接可加 --link --non-interactive，獨立運作加 --no-link）
+#    ~/.claude/skills/rag-harness-router、~/.agents/skills/rag-harness-router 與 ~/.pi/agent/skills/rag-harness-router
+#    （會檢查 DB 碰撞、拒絕覆蓋外來／失效連結，並於 read_mcp_db 偵測 .pi/agent/mcp.json；
+#      互動執行會提問「是否串接其他工具（是／否）」；非互動串接可加 --link --non-interactive，獨立運作加 --no-link）
 bash setup/install.sh --install --link --non-interactive
 
 # 3. 結構、衛生稽核與 MCP/adapter 入口檢查
@@ -109,7 +112,7 @@ bash setup/install.sh --check
 
 ### Step 2：安裝並初始化 `agent-context-mcp-server`
 
-先確認本機 Python 3.13+ 路徑（例如 `command -v python3.13`）。執行 `agent-context-mcp-server/install.sh` 時，若於互動模式執行會提問 `是否串接其他工具（是／否）`（預設「否（獨立運作）」）；非互動環境請依需求加上 `--link`（啟用跨工具偵測與對齊）或 `--no-link`（嚴格獨立運作）：
+先確認本機 Python 3.13+ 路徑（例如 `command -v python3.13`）。執行 `agent-context-mcp-server/install.sh` 時，若於互動模式執行會提問 `是否串接其他工具（是／否）`（預設「否（獨立運作）」）；非互動環境請依需求加上 `--link`（啟用跨工具偵測與對齊）或 `--no-link`（嚴格獨立運作）。`--agents` 支援 `agy`、`claude`、`codex`、`pi` 任意混搭（例如 `--agents agy,claude,codex,pi` 或 `--agents pi`）：
 
 ```bash
 cd ~/dev/agent-context-mcp-server
@@ -142,7 +145,8 @@ cd ~/dev/agent-context-mcp-server
 | SQLite 索引 | `~/.local/state/agent-context/index.db` | 可隨時丟棄以 `rebuild` 重建 |
 | 中立記憶目錄 | `~/.config/agent-context/memories/{approved,review}` | 可用 `--approved-memory-dir` / `--review-memory-dir` 覆寫 |
 | 掃描根目錄 | `--scan-root` 指定值（預設 `~/playground`） | 自動發現各專案的 `docs/superpowers/{plans,specs}/*.md` 與 `.remember/*.md` |
-| Claude Hooks | `~/.claude/settings.json` | 僅對 `claude` 寫入 `PostToolUse` 與 `SessionStart` 兩個 hook（寫檔與開對話時背景更新索引） |
+| Claude Hooks | `~/.claude/settings.json` | 寫入 `claude` 的 `PostToolUse` 與 `SessionStart` 兩個 hook（寫檔與開對話時背景更新索引） |
+| Pi MCP 與 Extension Hooks | `~/.pi/agent/mcp.json`、`~/.pi/agent/extensions/agent-context-sync.ts` | 註冊 JSON `{"mcpServers": {...}}`；加 `--with-hooks` 時安裝首行帶 `// managed-by: agent-context` 標記之 extension，非阻塞背景啟動 `agent-context reconcile`（遇 `WORKFLOW_READONLY=1` 或 `--no-session` 跳過），納入 per-agent hooks 交易快照與失敗 rollback；無標記之使用者自有檔於安裝與卸載皆拒絕覆寫／刪除 |
 
 ---
 
@@ -183,6 +187,10 @@ cd ~/dev/workflow
 
 > [!TIP]
 > 若要以獨立運作模式安裝 `workflow`（不寫入 `rag_*` / `ac_*` 與跨工具 MCP），可執行 `/bin/bash install.sh --non-interactive --no-link --agents agy,claude,codex`。
+> 若納入 `pi`（支援 `--agents pi` 與任一 Agent 混搭，如 `--agents agy,claude,codex,pi`），`workflow/install.sh` 額外支援互動選取或透過旗標設定模型家族與各層級模型：
+> - `--pi-family <claude|openai|gemini|custom>`：指定模型家族預設值（`custom` 無預設值，未指定 tier 時 fail-loud）。
+> - `--pi-tier-high <provider/model>`、`--pi-tier-fast <provider/model>`、`--pi-tier-lite <provider/model>`：寫入 `roles.conf` 的 `pi_tier_high`、`pi_tier_fast`、`pi_tier_lite`（與 `pi_family` 一同持久化）。
+> - 執行期解析優先序：`--model` CLI > `WORKFLOW_PI_TIER_{HIGH,FAST,LITE}` > `roles.conf` `pi_tier_*` > `WORKFLOW_PI_FAMILY` > `roles.conf` `pi_family` > 內建預設；`--model` 值須符合 `^[A-Za-z0-9._-]+/[A-Za-z0-9._:-]+$`。
 > 若已初始化 `rag-harness`，也可先執行 `bash ~/dev/rag-harness/setup/install.sh --print-workflow-cmd` 取得預填好 `--with-rag` 與 `--rag-db` 的指令片段，再加上 `--ac-*` 旗標。
 
 ---
@@ -219,17 +227,18 @@ bash ~/dev/kev-harness/install.sh --status
 
 ---
 
-## 4. 多 Agent 配置模式（3-Agent / 2-Agent / 1-Agent）
+## 4. 多 Agent 配置模式（4-Agent / 3-Agent / 2-Agent / 1-Agent）
 
-`workflow/install.sh` 會依 `--agents` 自動決定預設角色分工（也可用 `--host`、`--planner`、`--auditor`、`--reviewer` 手動覆寫）：
+`workflow/install.sh` 會依 `--agents` 自動決定預設角色分工（也可用 `--host`、`--planner`、`--auditor`、`--reviewer` 手動覆寫，並支援加入 `pi` 混搭或單獨使用 `--agents pi`）：
 
 | 模式 | `--agents` | `host` | `planner` | `auditor`（兼 `reviewer`） | 隔離模式說明 |
 |---|---|---|---|---|---|
 | **3-Agent（推薦）** | `agy,claude,codex` | `agy` | `claude` | `codex` | 三角分工，Planner 與 Auditor 皆為獨立唯讀 CLI |
+| **4-Agent / Pi 混搭** | `agy,claude,codex,pi`（或含 `pi` 混搭） | 依預設或 `--host` | 依預設或 `--planner` | 依預設或 `--auditor` | Pi 角色依設定採 `external-cli`（`pi -p --no-session --tools read,grep,find,ls`）或 `host-subtask`（exit `5`，搭配 `pi-subagents`） |
 | **2-Agent** | `claude,codex` | `claude` | `claude`（fresh） | `codex` | Planner 另起全新唯讀行程，Auditor 跨 Agent 獨立把關 |
 | **2-Agent** | `agy,codex` | `agy` | `agy`（host-subtask） | `codex` | Planner 採獨立唯讀子任務，Auditor 走 Codex 唯讀 CLI |
 | **2-Agent** | `agy,claude` | `agy` | `agy`（host-subtask） | `claude` | Planner 採獨立唯讀子任務，Auditor 走 Claude 唯讀 CLI |
-| **1-Agent** | 僅 `claude` 或僅 `codex` | 同一 Agent | 同一 Agent（fresh） | 同一 Agent（fresh） | 強制獨立唯讀行程，禁止 `--resume` 自我審查 |
+| **1-Agent** | 僅 `claude`、`codex` 或 `pi`（`external-cli`） | 同一 Agent | 同一 Agent（fresh） | 同一 Agent（fresh） | 強制獨立唯讀行程，禁止 `--resume` 自我審查；`pi` 設為 `host-subtask` 時改走 exit `5` + `pi-subagents` 獨立唯讀子任務 |
 | **1-Agent** | 僅 `agy` | `agy` | `agy`（host-subtask） | `agy`（host-subtask） | `wf-dispatch.sh` 保留 prompt 檔並回傳 exit `5`，由 Host 開獨立唯讀子任務 |
 
 ### 各 Agent 的設定檔與 Skills 目錄對照
@@ -239,11 +248,12 @@ bash ~/dev/kev-harness/install.sh --status
 | `agy` | `.agents/skills` | `.gemini/config/mcp_config.json` | JSON | `ai-harness-rag`、`agent-context` |
 | `claude` | `.claude/skills` | `.claude.json` | JSON | `ai-harness-rag`、`agent-context` |
 | `codex` | `.agents/skills` | `.codex/config.toml` | TOML | `ai-harness-rag`、`agent-context` |
+| `pi` | `.pi/agent/skills` | `.pi/agent/mcp.json` | JSON（`mcpServers`） | `ai-harness-rag`、`agent-context` |
 
 > [!NOTE]
 > - 選擇**獨立運作**（互動回答「否」、`--no-link`，或未帶串接旗標的 `--non-interactive`）時，各工具僅安裝自身 Skills／本地設定，**不寫入**跨工具 `ai-harness-rag` / `agent-context` MCP 條目。
 > - 選擇**串接**（互動回答「是」、`--link`，或傳入 `--with-rag` / `--rag-db` / `--ac-*`）時，各安裝腳本會依既有設定自動對齊參數，確保重複執行時各 Agent 的 MCP 設定檔 SHA-256 保持一致、零衝突。
-> - `rag-harness/setup/install.sh --install` 會將 `rag-harness-router` 連結至 `~/.claude/skills` 與 `~/.agents/skills`；因為 `agy` 與 `codex` 共用 `~/.agents/skills`，三種 Agent 都能直接載入。
+> - `rag-harness/setup/install.sh --install` 會將 `rag-harness-router` 連結至 `~/.claude/skills`、`~/.agents/skills` 與 `~/.pi/agent/skills`（並檢查 DB 碰撞、拒絕覆蓋外來／失效連結，以及於 `read_mcp_db` 偵測 `.pi/agent/mcp.json`）。因為 `agy` 與 `codex` 共用 `~/.agents/skills`，四種 Agent 都能直接載入。
 
 ---
 
@@ -259,6 +269,11 @@ bash ~/dev/kev-harness/install.sh --status
 | `ac_python` | `WORKFLOW_AC_PYTHON` | Python 3.13+ `.venv` 直譯器絕對路徑（禁用系統 Python） |
 | `ac_config_dir` | `WORKFLOW_AC_CONFIG_DIR` | 共用 `config/` 目錄路徑 |
 | `ac_local_config` | `WORKFLOW_AC_LOCAL_CONFIG` | 本機 `sources.local.yaml` 路徑 |
+| `pi_family` | `WORKFLOW_PI_FAMILY` | Pi 模型家族預設（`claude`、`openai`、`gemini`、`custom`） |
+| `pi_tier_high` | `WORKFLOW_PI_TIER_HIGH` | Pi `high` 層級模型（`<provider>/<model>`） |
+| `pi_tier_fast` | `WORKFLOW_PI_TIER_FAST` | Pi `fast` 層級模型（`<provider>/<model>`） |
+| `pi_tier_lite` | `WORKFLOW_PI_TIER_LITE` | Pi `lite` 層級模型（`<provider>/<model>`） |
+| — | `WORKFLOW_PI_MCP_AVAILABLE` | 設為 `0` 或 `1` 時覆寫 `wf_pi_mcp_available` 五段 MCP 可用性判定 |
 | — | `WORKFLOW_CONFIG` / `WORKFLOW_HOME` | 覆寫 `roles.conf` 路徑或 home 基準 |
 | — | `WORKFLOW_LANG` | 覆寫 CLI 顯示語系（`zh-TW` 或 `en`） |
 | — | `WORKFLOW_DISABLE_MCP_ISOLATION` | 設為 `1` 時停用未啟用 RAG/AC 下的冷啟動 MCP 隔離 |
