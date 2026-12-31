@@ -10,6 +10,7 @@ REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd -P)"
 ARCH_DOC="${ARCH_DOC_OVERRIDE:-${REPO_ROOT}/docs/architecture.md}"
 README_FILE="${README_FILE_OVERRIDE:-${REPO_ROOT}/README.md}"
 DAILY_LOOP_DOC="${DAILY_LOOP_DOC_OVERRIDE:-${REPO_ROOT}/docs/daily-loop.md}"
+TROUBLESHOOTING_DOC="${TROUBLESHOOTING_DOC_OVERRIDE:-${REPO_ROOT}/docs/troubleshooting.md}"
 
 FAIL_COUNT=0
 
@@ -109,6 +110,37 @@ README_05_KEYWORDS=(
   "完整參數請見"
   "五專案如何互補與防漂移"
   "不提供互動式"
+)
+
+ARCH_PI_KEYWORDS=(
+  "external-cli"
+  "host-subtask"
+  "pi -p --no-session --tools read,grep,find,ls"
+  "wf_validate_readonly_cmd"
+  "pi-subagents"
+  "wf_pi_mcp_available"
+  "WORKFLOW_PI_MCP_AVAILABLE"
+  ".pi/agent/mcp.json"
+  "settings.json"
+  "tw_adapter.py"
+  "agent-context workflow"
+  "--text"
+  "--report"
+  "尚未於真實 Pi 環境驗證"
+)
+
+TROUBLESHOOTING_PI_KEYWORDS=(
+  "wf_pi_mcp_available"
+  "~/.pi/agent/settings.json"
+  "agent-context-sync.ts"
+  "// managed-by: agent-context"
+  "hooks=unchanged"
+  "WORKFLOW_READONLY=1"
+  "--no-session"
+  "rag-harness-router"
+  "~/.pi/agent/mcp.json"
+  "pi-subagents"
+  "尚未於真實 Pi 環境驗證"
 )
 
 assert_contains() {
@@ -314,6 +346,12 @@ if check_file_exists "$ARCH_DOC"; then
   assert_not_contains "$ARCH_DOC" "未設定即退回純公開模式" "ARCH-04 no unset-to-public wording"
   assert_not_matches "$ARCH_DOC" '未設定(即|時)?(採[^。\n]*)?退回(純)?公開模式' "ARCH-04 no unset fallback to public mode regex"
   assert_not_matches "$ARCH_DOC" '未設定(即|時)?(強制)?進入(純)?公開模式' "ARCH-04 no unset forced public mode regex"
+
+  # @bdd-scenario: PI-ARCH-01
+  for kw in "${ARCH_PI_KEYWORDS[@]}"; do
+    assert_section_contains "$ARCH_DOC" '### Pi（`pi`）雙隔離模式、MCP 判定與降級預取契約' "$kw" "PI-ARCH-01 section keyword: ${kw}"
+  done
+  assert_contains "$ARCH_DOC" "agent-context-sync.ts" "PI-ARCH-01 extension hook in architecture"
 fi
 
 if check_file_exists "$README_FILE"; then
@@ -349,8 +387,15 @@ if check_file_exists "$DAILY_LOOP_DOC"; then
   assert_section_not_contains "$DAILY_LOOP_DOC" "$DAILY_LOOP_STAGE5_HEADING" 'rag.py index \' "DAILY-05 no direct rag.py index overwrite command in stage 5"
 fi
 
+if check_file_exists "$TROUBLESHOOTING_DOC"; then
+  # @bdd-scenario: PI-TROUBLE-01
+  for kw in "${TROUBLESHOOTING_PI_KEYWORDS[@]}"; do
+    assert_contains "$TROUBLESHOOTING_DOC" "$kw" "PI-TROUBLE-01 keyword: ${kw}"
+  done
+fi
+
 # @bdd-scenario: ARCH-06
-for doc_file in "$ARCH_DOC" "$README_FILE" "$DAILY_LOOP_DOC"; do
+for doc_file in "$ARCH_DOC" "$README_FILE" "$DAILY_LOOP_DOC" "$TROUBLESHOOTING_DOC"; do
   if [ -f "$doc_file" ]; then
     assert_not_contains "$doc_file" "/Users/" "ARCH-06 no macOS home path"
     assert_not_contains "$doc_file" "/home/" "ARCH-06 no Linux home path"
