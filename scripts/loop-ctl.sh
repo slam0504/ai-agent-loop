@@ -36,6 +36,7 @@ usage() {
     '' \
     'Options:' \
     '  --json                       Emit structured JSON output' \
+    '  --deep                       Run deep lifecycle and backlog probes (doctor)' \
     '  --no-link                    Standalone mode: do not read sibling repos or roles.conf' \
     '  --out <html_path>            Write dashboard HTML to path (rejects /tmp and .private)' \
     '  --workflow-root <dir>        Override workflow repository root' \
@@ -84,6 +85,7 @@ _require_opt_val() {
 
 SUBCMD=""
 JSON_MODE=0
+DEEP_MODE=0
 NO_LINK=0
 OUT_PATH=""
 OUT_SET=0
@@ -125,6 +127,10 @@ while [ "$#" -gt 0 ]; do
       ;;
     --json)
       JSON_MODE=1
+      shift
+      ;;
+    --deep)
+      DEEP_MODE=1
       shift
       ;;
     --no-link)
@@ -291,6 +297,7 @@ print(json.dumps({
     "subcmd": sys.argv[2],
     "json_mode": sys.argv[3] == "1",
     "no_link": sys.argv[4] == "1",
+    "deep": sys.argv[35] == "1",
     "out_path": sys.argv[5] if sys.argv[6] == "1" else None,
     "workflow_root": sys.argv[7] if sys.argv[8] == "1" else None,
     "rag_root": sys.argv[9] if sys.argv[10] == "1" else None,
@@ -323,7 +330,8 @@ print(json.dumps({
     "$ROLES_CONF" "$ROLES_CONF_SET" \
     "$AS_OF" "$AS_OF_SET" \
     "$ROUTING_TELEMETRY" "$ROUTING_TELEMETRY_SET" \
-    "$ROUTING_TELEMETRY_ROOT" "$ROUTING_TELEMETRY_ROOT_SET"
+    "$ROUTING_TELEMETRY_ROOT" "$ROUTING_TELEMETRY_ROOT_SET" \
+    "$DEEP_MODE"
 )
 
 LOOP_CTL_SCRIPT_DIR="$SCRIPT_DIR"
@@ -343,6 +351,7 @@ import re
 import stat
 import subprocess
 import sys
+import time
 from typing import Any, Dict, FrozenSet, List, Mapping, Optional, Sequence, Tuple
 
 EXIT_OK = 0
@@ -902,16 +911,32 @@ def _run_ro_cmd(
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            text=True,
             env=env,
             timeout=timeout_sec,
             check=False,
         )
-        return proc.returncode, proc.stdout or "", proc.stderr or "", None
+        raw_out = proc.stdout or b""
+        raw_err = proc.stderr or b""
+        try:
+            out_text = raw_out.decode("utf-8")
+            err_text = raw_err.decode("utf-8")
+        except UnicodeDecodeError:
+            return None, "", "", "decode_error"
+        return proc.returncode, out_text, err_text, None
     except subprocess.TimeoutExpired:
         return None, "", "", "timeout"
     except OSError as exc:
         return None, "", "", f"exec_{type(exc).__name__}"
+
+
+def _safe_json_loads(raw: str) -> Any:
+    text = raw.strip()
+    if not text:
+        return None
+    try:
+        return json.loads(text)
+    except (ValueError, TypeError, RecursionError):
+        return None
 
 
 def _format_pending_line(state: str, count: Optional[int], reason: Optional[str]) -> str:
@@ -925,11 +950,18 @@ def _format_pending_line(state: str, count: Optional[int], reason: Optional[str]
     return f"Pending RAG Approvals: unknown ({safe})"
 
 
+def _opt_nonneg_int(val: Any) -> Optional[int]:
+    if val is None or isinstance(val, bool) or not isinstance(val, int) or val < 0:
+        return None
+    return int(val)
+
+
 def probe_pending(roots: Mapping[str, Optional[str]], no_link: bool) -> Dict[str, Any]:
     if no_link:
         return {
             "state": "unavailable",
             "count": None,
+            "oldest_age_days": None,
             "reason": "no_link_mode",
             "line": "Pending RAG Approvals: unavailable",
             "source": "none",
@@ -977,6 +1009,7 @@ def probe_pending(roots: Mapping[str, Optional[str]], no_link: bool) -> Dict[str
             return {
                 "state": "unknown",
                 "count": None,
+                "oldest_age_days": None,
                 "reason": _sanitize_reason(exec_err),
                 "line": _format_pending_line("unknown", None, exec_err),
                 "source": "pre-audit-pending.sh",
@@ -986,18 +1019,17 @@ def probe_pending(roots: Mapping[str, Optional[str]], no_link: bool) -> Dict[str
             return {
                 "state": "unknown",
                 "count": None,
+                "oldest_age_days": None,
                 "reason": reason,
                 "line": _format_pending_line("unknown", None, reason),
                 "source": "pre-audit-pending.sh",
             }
-        try:
-            obj = json.loads(out.strip()) if out.strip() else None
-        except ValueError:
-            obj = None
+        obj = _safe_json_loads(out)
         if not isinstance(obj, dict):
             return {
                 "state": "unknown",
                 "count": None,
+                "oldest_age_days": None,
                 "reason": "invalid_json",
                 "line": _format_pending_line("unknown", None, "invalid_json"),
                 "source": "pre-audit-pending.sh",
@@ -1005,10 +1037,12 @@ def probe_pending(roots: Mapping[str, Optional[str]], no_link: bool) -> Dict[str
         state = obj.get("state")
         count = obj.get("pending_count")
         reason = obj.get("reason")
+        oldest_age = _opt_nonneg_int(obj.get("oldest_age_days"))
         if state == "count" and isinstance(count, int) and not isinstance(count, bool) and count > 0:
             return {
                 "state": "count",
                 "count": count,
+                "oldest_age_days": oldest_age,
                 "reason": None,
                 "line": _format_pending_line("count", count, None),
                 "source": "pre-audit-pending.sh",
@@ -1017,6 +1051,7 @@ def probe_pending(roots: Mapping[str, Optional[str]], no_link: bool) -> Dict[str
             return {
                 "state": "zero",
                 "count": 0,
+                "oldest_age_days": oldest_age,
                 "reason": None,
                 "line": _format_pending_line("zero", 0, None),
                 "source": "pre-audit-pending.sh",
@@ -1026,6 +1061,7 @@ def probe_pending(roots: Mapping[str, Optional[str]], no_link: bool) -> Dict[str
             return {
                 "state": "unavailable",
                 "count": None,
+                "oldest_age_days": None,
                 "reason": safe_reason,
                 "line": "Pending RAG Approvals: unavailable",
                 "source": "pre-audit-pending.sh",
@@ -1034,6 +1070,7 @@ def probe_pending(roots: Mapping[str, Optional[str]], no_link: bool) -> Dict[str
         return {
             "state": "unknown",
             "count": None,
+            "oldest_age_days": None,
             "reason": safe_reason,
             "line": _format_pending_line("unknown", None, safe_reason),
             "source": "pre-audit-pending.sh",
@@ -1052,18 +1089,13 @@ def probe_pending(roots: Mapping[str, Optional[str]], no_link: bool) -> Dict[str
             return {
                 "state": "unknown",
                 "count": None,
+                "oldest_age_days": None,
                 "reason": _sanitize_reason(exec_err),
                 "line": _format_pending_line("unknown", None, exec_err),
                 "source": "rag_queue.py",
             }
-        parsed: Optional[Dict[str, Any]] = None
-        if out.strip():
-            try:
-                raw_obj = json.loads(out.strip())
-                if isinstance(raw_obj, dict):
-                    parsed = raw_obj
-            except ValueError:
-                parsed = None
+        raw_obj = _safe_json_loads(out)
+        parsed: Optional[Dict[str, Any]] = raw_obj if isinstance(raw_obj, dict) else None
         payload = parsed.get("payload") if isinstance(parsed, dict) else None
         err_code = None
         if isinstance(payload, dict) and isinstance(payload.get("error"), str):
@@ -1075,6 +1107,7 @@ def probe_pending(roots: Mapping[str, Optional[str]], no_link: bool) -> Dict[str
             return {
                 "state": "unavailable",
                 "count": None,
+                "oldest_age_days": None,
                 "reason": "staging_dir_unavailable",
                 "line": "Pending RAG Approvals: unavailable",
                 "source": "rag_queue.py",
@@ -1085,6 +1118,7 @@ def probe_pending(roots: Mapping[str, Optional[str]], no_link: bool) -> Dict[str
             return {
                 "state": "unknown",
                 "count": None,
+                "oldest_age_days": None,
                 "reason": safe,
                 "line": _format_pending_line("unknown", None, safe),
                 "source": "rag_queue.py",
@@ -1094,6 +1128,7 @@ def probe_pending(roots: Mapping[str, Optional[str]], no_link: bool) -> Dict[str
             return {
                 "state": "unknown",
                 "count": None,
+                "oldest_age_days": None,
                 "reason": reason,
                 "line": _format_pending_line("unknown", None, reason),
                 "source": "rag_queue.py",
@@ -1103,14 +1138,17 @@ def probe_pending(roots: Mapping[str, Optional[str]], no_link: bool) -> Dict[str
             return {
                 "state": "unknown",
                 "count": None,
+                "oldest_age_days": None,
                 "reason": "invalid_pending_count",
                 "line": _format_pending_line("unknown", None, "invalid_pending_count"),
                 "source": "rag_queue.py",
             }
+        oldest_age = _opt_nonneg_int(payload.get("oldest_age_days"))
         if count == 0:
             return {
                 "state": "zero",
                 "count": 0,
+                "oldest_age_days": oldest_age if oldest_age is not None else 0,
                 "reason": None,
                 "line": "Pending RAG Approvals: 0",
                 "source": "rag_queue.py",
@@ -1118,6 +1156,7 @@ def probe_pending(roots: Mapping[str, Optional[str]], no_link: bool) -> Dict[str
         return {
             "state": "count",
             "count": count,
+            "oldest_age_days": oldest_age,
             "reason": None,
             "line": f"Pending RAG Approvals: {count}",
             "source": "rag_queue.py",
@@ -1126,10 +1165,109 @@ def probe_pending(roots: Mapping[str, Optional[str]], no_link: bool) -> Dict[str
     return {
         "state": "unavailable",
         "count": None,
+        "oldest_age_days": None,
         "reason": "pending_probe_unavailable",
         "line": "Pending RAG Approvals: unavailable",
         "source": "none",
     }
+
+
+def _scan_staging_oldest_age_days(staging_dir: Optional[str]) -> Optional[int]:
+    if not staging_dir:
+        return None
+    try:
+        st_dir = os.lstat(staging_dir)
+    except OSError:
+        return None
+    if not stat.S_ISDIR(st_dir.st_mode) or not os.access(staging_dir, os.R_OK):
+        return None
+
+    now_epoch = time.time()
+    max_age: Optional[int] = None
+    walk_failed = False
+
+    def _on_err(_exc: OSError) -> None:
+        nonlocal walk_failed
+        walk_failed = True
+
+    for dirpath, dirnames, filenames in os.walk(staging_dir, onerror=_on_err):
+        dirnames[:] = sorted(
+            d
+            for d in dirnames
+            if d not in ("rejected", "promoted") and not d.startswith(".")
+        )
+        for fname in sorted(filenames):
+            if fname.startswith(".") or not fname.endswith(".md"):
+                continue
+            full_path = os.path.join(dirpath, fname)
+            try:
+                st = os.lstat(full_path)
+            except OSError:
+                return None
+            if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+                return None
+            age = int((now_epoch - st.st_mtime) // 86400) if now_epoch > st.st_mtime else 0
+            if max_age is None or age > max_age:
+                max_age = age
+
+    if walk_failed:
+        return None
+    return max_age
+
+
+def _probe_oldest_age_days(
+    roots: Mapping[str, Optional[str]],
+    pending: Mapping[str, Any],
+    no_link: bool,
+    *,
+    deep: bool,
+) -> Optional[int]:
+    if no_link or not deep:
+        return None
+    p_state = pending.get("state")
+    if p_state in ("unavailable", "unknown"):
+        return None
+    direct_age = _opt_nonneg_int(pending.get("oldest_age_days"))
+    if direct_age is not None:
+        return direct_age
+    if p_state == "zero":
+        return 0
+    if p_state != "count":
+        return None
+
+    rag_root = roots.get("rag_root")
+    staging_dir = roots.get("staging_dir")
+    rag_profile = roots.get("rag_profile")
+    rag_corpus_root = roots.get("rag_corpus_root")
+    rag_queue_py = (
+        os.path.join(rag_root, "setup", "rag-lib", "rag_queue.py")
+        if rag_root
+        else None
+    )
+    if (
+        pending.get("source") == "pre-audit-pending.sh"
+        and rag_queue_py
+        and os.path.isfile(rag_queue_py)
+        and os.access(rag_queue_py, os.R_OK)
+    ):
+        cmd = [sys.executable, "-B", rag_queue_py, "list"]
+        if rag_profile:
+            cmd.extend(["--profile", rag_profile])
+        if staging_dir:
+            cmd.extend(["--staging-dir", staging_dir])
+        if rag_corpus_root:
+            cmd.extend(["--corpus-root", rag_corpus_root])
+        rc, out, _err, exec_err = _run_ro_cmd(cmd)
+        if exec_err is None and rc == 0 and out.strip():
+            parsed = _safe_json_loads(out)
+            if isinstance(parsed, dict) and parsed.get("ok") is True:
+                payload = parsed.get("payload")
+                if isinstance(payload, dict):
+                    rq_age = _opt_nonneg_int(payload.get("oldest_age_days"))
+                    if rq_age is not None:
+                        return rq_age
+
+    return _scan_staging_oldest_age_days(staging_dir)
 
 
 def _probe_python_help(script_path: str, *, module_mode: bool = False, python_bin: Optional[str] = None, pythonpath: Optional[str] = None) -> str:
@@ -1230,7 +1368,13 @@ def probe_workflow(roots: Mapping[str, Optional[str]], no_link: bool, *, deep: b
     }
 
 
-def probe_rag(roots: Mapping[str, Optional[str]], pending: Mapping[str, Any], no_link: bool) -> Dict[str, Any]:
+def probe_rag(
+    roots: Mapping[str, Optional[str]],
+    pending: Mapping[str, Any],
+    no_link: bool,
+    *,
+    oldest_age_days: Optional[int] = None,
+) -> Dict[str, Any]:
     if no_link:
         return {
             "stage": "As-Is",
@@ -1239,6 +1383,7 @@ def probe_rag(roots: Mapping[str, Optional[str]], pending: Mapping[str, Any], no
             "data_source_configured": False,
             "pending_state": "unavailable",
             "pending_count": None,
+            "oldest_age_days": None,
             "reason": "no_link_mode",
         }
 
@@ -1251,6 +1396,7 @@ def probe_rag(roots: Mapping[str, Optional[str]], pending: Mapping[str, Any], no
             "data_source_configured": False,
             "pending_state": pending["state"],
             "pending_count": pending["count"],
+            "oldest_age_days": oldest_age_days,
             "reason": "rag_root_missing",
         }
 
@@ -1293,6 +1439,7 @@ def probe_rag(roots: Mapping[str, Optional[str]], pending: Mapping[str, Any], no
         "data_source_configured": staging_configured,
         "pending_state": pending["state"],
         "pending_count": pending["count"],
+        "oldest_age_days": oldest_age_days,
         "checks": checks,
         "reason": reason,
     }
@@ -1520,10 +1667,7 @@ def probe_agent_context(
             "reason": reason,
         }
 
-    try:
-        data = json.loads(out.strip()) if out.strip() else None
-    except ValueError:
-        data = None
+    data = _safe_json_loads(out)
 
     if not isinstance(data, dict) or data.get("ok") is not True:
         err_code = None
@@ -1770,7 +1914,7 @@ def _probe_calibration_telemetry(repo_root: str, private_mode: str) -> Dict[str,
 
     try:
         parsed = json.loads(raw_text, parse_constant=_reject_nonfinite_json)
-    except (ValueError, OverflowError, TypeError):
+    except (ValueError, OverflowError, TypeError, RecursionError):
         return _empty_calibration_telemetry("unknown")
 
     if not isinstance(parsed, dict):
@@ -2769,6 +2913,102 @@ def _atomic_write_html(out_path: Path, content: str, known_paths: Sequence[str])
         raise SystemExit(EXIT_BLOCKED)
 
 
+_BACKLOG_THRESHOLD_SPECS: Tuple[Tuple[str, int, int], ...] = (
+    ("pending_count", 5, 20),
+    ("oldest_age_days", 7, 14),
+    ("stale_count", 5, 15),
+    ("conflict_count", 2, 10),
+    ("draft_candidate_count", 5, 12),
+)
+
+
+def _extract_backlog_metrics(
+    pending: Mapping[str, Any],
+    oldest_age_days: Optional[int],
+    ac: Mapping[str, Any],
+    no_link: bool,
+) -> Dict[str, Optional[int]]:
+    if no_link:
+        return {name: None for name, _, _ in _BACKLOG_THRESHOLD_SPECS}
+    raw_pending = (
+        pending.get("count")
+        if pending.get("state") in ("count", "zero")
+        else None
+    )
+    return {
+        "pending_count": _opt_nonneg_int(raw_pending),
+        "oldest_age_days": _opt_nonneg_int(oldest_age_days),
+        "stale_count": _opt_nonneg_int(ac.get("stale_count")),
+        "conflict_count": _opt_nonneg_int(ac.get("conflict_count")),
+        "draft_candidate_count": _opt_nonneg_int(ac.get("draft_candidate_count")),
+    }
+
+
+def evaluate_backlog_health(
+    metrics: Mapping[str, Optional[int]],
+    *,
+    no_link: bool = False,
+) -> Dict[str, Any]:
+    """Pure evaluator: classify accumulation warnings without altering non-blocking exit 0."""
+    if no_link:
+        return {
+            "overall_status": "standalone",
+            "warning_count": 0,
+            "warnings": [],
+            "metrics": {name: None for name, _, _ in _BACKLOG_THRESHOLD_SPECS},
+            "observable_fields": [],
+            "unobservable_fields": [name for name, _, _ in _BACKLOG_THRESHOLD_SPECS],
+            "blocking": False,
+            "recommended_exit_code": EXIT_OK,
+        }
+
+    warnings: List[Dict[str, Any]] = []
+    observable_fields: List[str] = []
+    unobservable_fields: List[str] = []
+    normalized_metrics: Dict[str, Optional[int]] = {}
+    has_degraded = False
+    has_warn = False
+
+    for field_name, warn_th, deg_th in _BACKLOG_THRESHOLD_SPECS:
+        val = _opt_nonneg_int(metrics.get(field_name))
+        if val is None:
+            normalized_metrics[field_name] = None
+            unobservable_fields.append(field_name)
+            continue
+        normalized_metrics[field_name] = val
+        observable_fields.append(field_name)
+        if val >= deg_th:
+            has_degraded = True
+            warnings.append({
+                "metric": field_name,
+                "level": "degraded",
+                "value": val,
+                "threshold": deg_th,
+                "action": "advisory_only_review_backlog",
+            })
+        elif val >= warn_th:
+            has_warn = True
+            warnings.append({
+                "metric": field_name,
+                "level": "warn",
+                "value": val,
+                "threshold": warn_th,
+                "action": "advisory_only_review_backlog",
+            })
+
+    overall_status = "degraded" if has_degraded else ("warn" if has_warn else "ok")
+    return {
+        "overall_status": overall_status,
+        "warning_count": len(warnings),
+        "warnings": warnings,
+        "metrics": normalized_metrics,
+        "observable_fields": observable_fields,
+        "unobservable_fields": unobservable_fields,
+        "blocking": False,
+        "recommended_exit_code": EXIT_OK,
+    }
+
+
 def _summarize_doctor(raw_subs: Mapping[str, Mapping[str, Any]]) -> Dict[str, Any]:
     ready_statuses = ("available", "shadow")
     entrypoints_ready = 0
@@ -2823,6 +3063,7 @@ def main() -> int:
     subcmd = cfg["subcmd"]
     json_mode = bool(cfg["json_mode"])
     no_link = bool(cfg["no_link"])
+    deep_mode = bool(cfg.get("deep"))
     as_of = validate_as_of(cfg.get("as_of"))
 
     out_target: Optional[Path] = None
@@ -2861,9 +3102,10 @@ def main() -> int:
 
     if subcmd == "doctor":
         pending = probe_pending(roots, no_link)
-        wf = probe_workflow(roots, no_link, deep=False)
-        rag = probe_rag(roots, pending, no_link)
-        ac = probe_agent_context(roots, as_of, no_link, deep=False)
+        oldest_age_days = _probe_oldest_age_days(roots, pending, no_link, deep=deep_mode)
+        wf = probe_workflow(roots, no_link, deep=deep_mode)
+        rag = probe_rag(roots, pending, no_link, oldest_age_days=oldest_age_days)
+        ac = probe_agent_context(roots, as_of, no_link, deep=deep_mode)
         kevh = probe_kev_harness(roots, no_link)
         mcts = probe_mcts(roots, no_link)
         raw_subs = {
@@ -2874,20 +3116,26 @@ def main() -> int:
             "mcts-dual-system": mcts,
         }
         summary = _summarize_doctor(raw_subs)
+        backlog_health = evaluate_backlog_health(
+            _extract_backlog_metrics(pending, oldest_age_days, ac, no_link),
+            no_link=no_link,
+        )
         payload = sanitize_payload(
             {
                 "schema": "loop-doctor/1",
                 "ok": True,
                 "mode": mode,
+                "deep": deep_mode,
                 "subsystems": raw_subs,
                 "summary": summary,
+                "backlog_health": backlog_health,
             },
             known_paths,
         )
         if json_mode:
             sys.stdout.write(json.dumps(payload, ensure_ascii=False, sort_keys=True) + "\n")
         else:
-            sys.stdout.write(f"loop-ctl doctor (mode={mode})\n")
+            sys.stdout.write(f"loop-ctl doctor (mode={mode}, deep={str(deep_mode).lower()})\n")
             for name in ("workflow", "rag-harness", "agent-context", "kev-harness", "mcts-dual-system"):
                 s = payload["subsystems"][name]
                 s_stage = s["stage"]
@@ -2897,12 +3145,23 @@ def main() -> int:
                     s_reason = s["reason"]
                     sys.stdout.write(f" ({s_reason})")
                 sys.stdout.write("\n")
+            bh = payload["backlog_health"]
+            bh_status = bh["overall_status"]
+            bh_wcount = bh["warning_count"]
+            sys.stdout.write(
+                f"Backlog Health: {bh_status} (warnings={bh_wcount}, blocking=false)\n"
+            )
         return EXIT_OK
 
     # status & dashboard both aggregate all 5 subsystems + pending
     pending = probe_pending(roots, no_link)
+    oldest_age_days = (
+        _probe_oldest_age_days(roots, pending, no_link, deep=True)
+        if subcmd == "status"
+        else None
+    )
     wf = probe_workflow(roots, no_link, deep=True)
-    rag = probe_rag(roots, pending, no_link)
+    rag = probe_rag(roots, pending, no_link, oldest_age_days=oldest_age_days)
     ac = probe_agent_context(roots, as_of, no_link, deep=True)
     kevh = probe_kev_harness(roots, no_link)
     mcts = probe_mcts(roots, no_link)
@@ -2918,6 +3177,10 @@ def main() -> int:
     routing_telemetry = _probe_routing_telemetry(cfg, no_link)
 
     if subcmd == "status":
+        backlog_health = evaluate_backlog_health(
+            _extract_backlog_metrics(pending, oldest_age_days, ac, no_link),
+            no_link=no_link,
+        )
         payload = sanitize_payload(
             {
                 "schema": "loop-status/1",
@@ -2931,6 +3194,7 @@ def main() -> int:
                     "reason": pending["reason"],
                 },
                 "routing_telemetry": routing_telemetry,
+                "backlog_health": backlog_health,
             },
             known_paths,
         )
@@ -2959,6 +3223,12 @@ def main() -> int:
                 sys.stdout.write(f"Routing Telemetry: {rt_state} ({rt_reason})\n")
             else:
                 sys.stdout.write(f"Routing Telemetry: {rt_state}\n")
+            bh = payload["backlog_health"]
+            bh_status = bh["overall_status"]
+            bh_wcount = bh["warning_count"]
+            sys.stdout.write(
+                f"Backlog Health: {bh_status} (warnings={bh_wcount}, blocking=false)\n"
+            )
         return EXIT_OK
 
     # subcmd == "dashboard"
