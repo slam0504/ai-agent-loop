@@ -3,9 +3,13 @@
 - 分支：`feat/backlog-health-p1`
 - Base tag：`backlog-health-base-v1`（`8627e1f7c021582572e8caa5d65e337b3a1506da`）
 - 紅燈 commit SHA：`0db935f9aff3fe8f8b1ed15eec55b95e4647b75f`
-- 最新頂端 40 碼 SHA：`74f9a92d5269fe9d0f92e3402c85b89914c16d51`
+- 最新頂端 40 碼 SHA：`a30d5a55c3f8ea244b883c22cf4f57b5d542af6c`
 - 紅燈證據：`/Users/eason/playground/ai-agent-loop-records/backlog-health/red-evidence-p1.md`
 - 綠燈驗收報告：`/Users/eason/playground/ai-agent-loop-records/backlog-health/run-report-p1.md`
+
+## 第 4 輪修正摘要（對照 `review-p1-r3.md`）
+
+- **B1**：於 `scripts/loop-ctl.sh` 抽出共用安全解析 helper `_safe_json_loads()`，統一捕捉 `(ValueError, TypeError, RecursionError)` 並套用於全部外部探測 JSON 解析入口（`probe_pending` 的 `pre-audit-pending.sh` 與 `rag_queue.py`、`_probe_oldest_age_days` 的 `rag_queue.py`、`probe_agent_context`），並同步於 calibration JSON 解析補上 `RecursionError`；確保 Python 3.9.6 遇過深 JSON（如 `"[" * 1200 + "0" + "]" * 1200`）時安全降級為解析失敗、保留其他可用指標並維持非阻塞 `exit 0`。於 `tests/test_backlog_health_bdd.py` 的 `AALBH_S01_3` 補入真實子程序輸出過深 JSON 的回歸測試，同時驗證 `status --json` 與 `doctor --deep --json` 皆維持 `exit 0`、保留其他可用指標，且無可用備援時 `oldest_age_days` 列入 `unobservable_fields`（值為 `null`）。修正 commit（`a30d5a55c3f8ea244b883c22cf4f57b5d542af6c`）subject 標明 `(r3)` 並附 `Refs: backlog-health-base-v1` 與 `Phase: backlog-health-p1` trailer。
 
 ## 第 3 輪修正摘要（對照 `review-p1-r2.md`）
 
@@ -30,7 +34,7 @@
 ## 驗證指令與結果
 
 - `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p 'test_backlog_health_bdd.py' -v` -> exit `0`（5 tests OK）
-- `PYTHONDONTWRITEBYTECODE=1 ac_trace.py --run --red-evidence ... --report .../run-report-p1.md` -> exit `0`（結論：通過，4/4 案例通過，HEAD `74f9a92d5269fe9d0f92e3402c85b89914c16d51`）
+- `PYTHONDONTWRITEBYTECODE=1 ac_trace.py --run --red-evidence ... --report .../run-report-p1.md` -> exit `0`（結論：通過，4/4 案例通過，HEAD `a30d5a55c3f8ea244b883c22cf4f57b5d542af6c`）
 - `tests/test_loop_ctl.sh` -> exit `0`
 - `tests/test_redline_invariants.sh` -> exit `0`
 - `tests/test_threshold_sync.sh` -> exit `0`
