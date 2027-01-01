@@ -6,10 +6,10 @@
 
 - 必驗案例 4 個（規格共 4 個案例，核准例外 0 個）：通過 4 個、未通過 0 個
 - 指令：python3 /Users/eason/playground/workflow/bdd-acceptance/tools/junit_runner.py --out {junit_dir}/results.xml --pattern test_backlog_health_bdd.py tests
-- 開始：2027-01-02T01:19:22.699+08:00
-- 結束：2027-01-02T01:20:01.107+08:00
+- 開始：2027-01-02T01:28:24.792+08:00
+- 結束：2027-01-02T01:29:06.195+08:00
 - 測試指令結束碼：0
-- HEAD：42c53d5ec3dc4d6d35385157d2d6bea9938c8d9d
+- HEAD：74f9a92d5269fe9d0f92e3402c85b89914c16d51
 - 規格：docs/acceptance/backlog-health.md
 - 規格雜湊：a67c47c5e9b43f543205a86baffd10b795f8a239
 - 核准紀錄版本：v1
@@ -20,7 +20,7 @@
 - ac_trace.py 所在 commit：a3c70e840fb8f8d8313e72078485fca9ca54b20f
 - ac_trace.py 位於受測工作目錄之外：是
 - 執行型態：事後回放
-- 執行目錄：/Users/eason/playground/ai-agent-loop-p1/.scratch/ac-runs/01fe26a4
+- 執行目錄：/Users/eason/playground/ai-agent-loop-p1/.scratch/ac-runs/f5c221d3
 
 ## 未通過案例
 
@@ -37,8 +37,8 @@
 ### 紅燈證據綁定
 
 - 紅燈 commit 0db935f9aff3fe8f8b1ed15eec55b95e4647b75f 是 HEAD 的祖先；測試檔 git diff --stat（紅燈 commit 到 HEAD）：
-     tests/test_backlog_health_bdd.py | 241 ++++++++++++++++++++++++++++++++++++++-
-     1 file changed, 239 insertions(+), 2 deletions(-)
+     tests/test_backlog_health_bdd.py | 373 ++++++++++++++++++++++++++++++++++++++-
+     1 file changed, 371 insertions(+), 2 deletions(-)
 
 ### 以 fake 通過
 
@@ -51,8 +51,8 @@
 - AALBH_S01_3｜通過｜預期：命令維持非阻塞 exit `0`，其餘可用子系統仍正常回報；失敗或不可用指標歸入 `unobservable_fields` 不誤報 `0`；不產生任何寫回、approve、reject 或 `.private/` 洩漏｜關鍵斷言：tests/test_backlog_health_bdd.py:698 # AC-ASSERT: AALBH_S01_3 缺源、缺目錄或毀損夾具維持非阻塞 exit 0｜紅燈證據：/Users/eason/playground/ai-agent-loop-records/backlog-health/red-evidence-p1.md｜紅燈 commit 0db935f9aff3fe8f8b1ed15eec55b95e4647b75f｜規格雜湊 a67c47c5e9b43f543205a86baffd10b795f8a239｜規格資料計畫：fake｜實際資料模式：fake
     - 紅燈失敗訊息：test_backlog_health_bdd.AalBacklogHealthBddTests::test_AALBH_S01_3_unconfigured_missing_corrupt_fail_safe｜AssertionError｜64 != 0 : unconfigured/doctor --deep --json: rc=64, stderr=Error: unknown option: --deep
     - 測試 test_backlog_health_bdd.AalBacklogHealthBddTests::test_AALBH_S01_3_unconfigured_missing_corrupt_fail_safe｜tests/test_backlog_health_bdd.py:652｜通過｜資料模式：fake
-- AALBH_S02_1｜通過｜預期：四套既有測試全數回傳 exit `0`｜關鍵斷言：tests/test_backlog_health_bdd.py:881 # AC-ASSERT: AALBH_S02_1 四套既有控制面、紅線、門檻同步與文件契約測試全數 exit 0｜紅燈證據：既有案例，免填｜規格資料計畫：fake｜實際資料模式：fake
-    - 測試 test_backlog_health_bdd.AalBacklogHealthBddTests::test_AALBH_S02_1_existing_control_plane_redline_threshold_suites｜tests/test_backlog_health_bdd.py:846｜通過｜資料模式：fake
+- AALBH_S02_1｜通過｜預期：四套既有測試全數回傳 exit `0`｜關鍵斷言：tests/test_backlog_health_bdd.py:1013 # AC-ASSERT: AALBH_S02_1 四套既有控制面、紅線、門檻同步與文件契約測試全數 exit 0｜紅燈證據：既有案例，免填｜規格資料計畫：fake｜實際資料模式：fake
+    - 測試 test_backlog_health_bdd.AalBacklogHealthBddTests::test_AALBH_S02_1_existing_control_plane_redline_threshold_suites｜tests/test_backlog_health_bdd.py:978｜通過｜資料模式：fake
 
 ### 以 sandbox／real 通過
 

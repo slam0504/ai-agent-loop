@@ -3,9 +3,15 @@
 - 分支：`feat/backlog-health-p1`
 - Base tag：`backlog-health-base-v1`（`8627e1f7c021582572e8caa5d65e337b3a1506da`）
 - 紅燈 commit SHA：`0db935f9aff3fe8f8b1ed15eec55b95e4647b75f`
-- 最新頂端 40 碼 SHA：`42c53d5ec3dc4d6d35385157d2d6bea9938c8d9d`
+- 最新頂端 40 碼 SHA：`74f9a92d5269fe9d0f92e3402c85b89914c16d51`
 - 紅燈證據：`/Users/eason/playground/ai-agent-loop-records/backlog-health/red-evidence-p1.md`
 - 綠燈驗收報告：`/Users/eason/playground/ai-agent-loop-records/backlog-health/run-report-p1.md`
+
+## 第 3 輪修正摘要（對照 `review-p1-r2.md`）
+
+- **B1**：修正 `scripts/loop-ctl.sh` 的 `_run_ro_cmd()`，改以 bytes 讀取子程序 `stdout`/`stderr` 並以 UTF-8 解碼，遇到 `UnicodeDecodeError` 時捕捉回傳 `(None, "", "", "decode_error")`，避免外部探測輸出無效位元組導致 `loop-ctl.sh` 中斷；維持非阻塞 `exit 0` 並將異常指標歸入 `unobservable_fields`。於 `tests/test_backlog_health_bdd.py` 的 `AALBH_S01_3` 補入真實子程序於 `stdout` 與 `stderr` 輸出 `b"\xff"` 的回歸測試。
+- **B2**：修正 `scripts/loop-ctl.sh` 的 `_scan_staging_oldest_age_days()`；遇到符號連結（`stat.S_ISLNK(st.st_mode)`）或非一般檔案候選草稿時，不跟隨連結、不讀取連結目標內容，直接 fail-closed 回傳 `None`，使 `oldest_age_days` 列入 `unobservable_fields`（不以剩餘一般檔案誤報 `0`）。於 `tests/test_backlog_health_bdd.py` 的 `AALBH_S01_3` 補入一般草稿與符號連結草稿混合情境的回歸測試。
+- **S1**：本次修正 commit（`74f9a92d5269fe9d0f92e3402c85b89914c16d51`）subject 標明 `(r2)`，末尾連續 trailer 段附上 `Refs: backlog-health-base-v1` 與 `Phase: backlog-health-p1`（未改寫既有歷史）。
 
 ## 第 2 輪修正摘要（對照 `review-p1-r1.md`）
 
@@ -24,8 +30,8 @@
 ## 驗證指令與結果
 
 - `PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tests -p 'test_backlog_health_bdd.py' -v` -> exit `0`（5 tests OK）
-- `PYTHONDONTWRITEBYTECODE=1 ac_trace.py --run --red-evidence ... --report .../run-report-p1.md` -> exit `0`（結論：通過，4/4 案例通過，HEAD `42c53d5ec3dc4d6d35385157d2d6bea9938c8d9d`）
-- `tests/test_loop_ctl.sh` -> exit `0`（125 passed, 0 failed）
-- `tests/test_redline_invariants.sh` -> exit `0`（PASS=37 FAIL=0）
-- `tests/test_threshold_sync.sh` -> exit `0`（PASS=4 FAIL=0）
+- `PYTHONDONTWRITEBYTECODE=1 ac_trace.py --run --red-evidence ... --report .../run-report-p1.md` -> exit `0`（結論：通過，4/4 案例通過，HEAD `74f9a92d5269fe9d0f92e3402c85b89914c16d51`）
+- `tests/test_loop_ctl.sh` -> exit `0`
+- `tests/test_redline_invariants.sh` -> exit `0`
+- `tests/test_threshold_sync.sh` -> exit `0`
 - `tests/test_docs_architecture_contract.sh` -> exit `0`（All architecture contract documentation checks passed.）
